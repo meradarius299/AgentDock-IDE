@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentDock IDE</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <strong><span class="mark" aria-hidden="true">▰</span> AgentDock <span class="muted">IDE</span></strong>
+    <span id="project" class="project"></span>
+    <span id="version" class="muted"></span>
+  </header>
+  <main>
+    <aside class="files">
+      <h2>Files</h2>
+      <input id="filter" type="search" aria-label="Filter tracked files" placeholder="Filter tracked files">
+      <nav id="files" aria-label="Tracked files"></nav>
+    </aside>
+    <section class="work" aria-label="Editor and review">
+      <div class="bar"><h1 id="file-name">Choose a file</h1><button id="review-edit" disabled>Review edit</button></div>
+      <textarea id="editor" spellcheck="false" aria-label="Source editor" disabled></textarea>
+      <section class="review">
+        <div class="bar"><h2>Changes</h2><button id="apply" class="primary" disabled>Apply changes</button></div>
+        <pre id="diff" aria-label="Proposed diff" tabindex="0">Generate a proposal or review an edit to see the diff.</pre>
+      </section>
+    </section>
+    <aside class="agent">
+      <h2>Local assistant</h2>
+      <form id="task-form">
+        <label for="provider">Provider</label>
+        <select id="provider"><option value="ollama">Ollama</option><option value="lmstudio">LM Studio</option></select>
+        <label for="model">Model</label>
+        <div class="model-row"><input id="model" list="models" placeholder="Model name" required><button id="refresh" type="button">Load</button></div>
+        <datalist id="models"></datalist>
+        <label for="task">Task</label>
+        <textarea id="task" rows="6" placeholder="Describe the change for the open file" required></textarea>
+        <button id="propose" class="primary" disabled>Propose changes</button>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+    </aside>
+  </main>
+</body>
+</html>
