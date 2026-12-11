@@ -64,6 +64,8 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils
           tool="$RUNNER_TEMP/appimagetool.AppImage"
           curl --fail --silent --show-error --location --retry 3 \
             --output "$tool" https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage
