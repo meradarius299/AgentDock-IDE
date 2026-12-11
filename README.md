@@ -8,17 +8,24 @@ AgentDock opens a Git repository as a workspace for **Ollama and LM Studio**. Gi
 
 ## Walkthrough
 
-![AgentDock walkthrough from Welcome and model settings to two parallel agents, a passing build and test run, diff approval, and dark mode](docs/demo.gif)
+![AgentDock walkthrough showing Welcome in light and dark mode, model connections, two parallel agents, passing checks, and diff approval](docs/welcome-tour.gif)
 
-From **Welcome**, connect to Ollama and open a Git project. Set up verification in **Settings → Toolchain**, then assign the formatter and its test to one agent and the README to another. Review their diffs separately, run the checks, and apply the verified changes. The recording uses a sample repository and a simulated Ollama server.
+From **Welcome**, check your model connections, switch themes, and open a recent Git project. Set up verification in **Settings → Toolchain**, then assign the formatter and its test to one agent and the README to another. Review their diffs separately, run the checks, and apply the verified changes. The recording uses sample repositories and a simulated Ollama server.
 
 ## Highlights
 
 ### Open and switch Git projects
 
-Start AgentDock without a path to open the welcome screen. Use **Open project**, **Add project**, or **Change** to select a local Git repository. The welcome screen lists the projects you've opened recently.
+Start AgentDock without a path to open Welcome. Choose a recent project or use **Open project** to select a different local Git repository. Welcome also shows the availability of Ollama and LM Studio and whether you saved any cloud API keys for this session.
 
-![AgentDock welcome screen with project and settings shortcuts](docs/screenshots/welcome.webp)
+![AgentDock Welcome in light mode with recent projects, model connections, and the Toolchain shortcut](docs/screenshots/welcome.webp)
+
+<details>
+<summary>Welcome in dark mode</summary>
+
+![AgentDock Welcome in dark mode](docs/screenshots/welcome-dark.webp)
+
+</details>
 
 ### Run models on your machine
 

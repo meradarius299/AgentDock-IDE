@@ -33,7 +33,7 @@
     </div>
   </header>
 
-  <main class="layout">
+  <main class="layout" data-loaded="false">
     <nav class="tool-rail left-rail" aria-label="Project tools">
       <button id="toggle-project" class="tool-button icon-button" type="button" aria-label="Toggle project panel" aria-controls="project-pane" aria-pressed="true" title="Project panel"><span class="icon icon-folder" aria-hidden="true"></span></button>
       <button id="rail-editor" class="tool-button icon-button" type="button" aria-label="Open editor" title="Open editor"><span class="icon icon-file" aria-hidden="true"></span></button>
@@ -50,6 +50,7 @@
         <button id="open-project" class="button primary" type="button">+ Add project</button>
         <button id="change-project" class="button" type="button">Change</button>
       </div>
+      <p class="panel-placeholder">Open a Git project to browse its files.</p>
       <div class="project-summary" hidden>
         <span id="project-initial" class="project-mark" aria-hidden="true">AD</span>
         <div class="stack"><strong id="project-name">Opening project…</strong><small id="project-path"></small></div>
@@ -66,18 +67,34 @@
     </aside>
 
     <section class="pane workspace" aria-label="Editor and review">
-      <section id="welcome" class="welcome">
-        <h1>Welcome to AgentDock.</h1>
-        <p>Open a Git project to edit files, run agents, and review their proposals.</p>
-        <div class="welcome-columns">
+      <section id="welcome" class="welcome" aria-labelledby="welcome-title">
+        <div class="welcome-hero">
+          <h1 id="welcome-title">Welcome to <span>AgentDock.</span></h1>
+          <p>Open a Git project, give agents files to work on, and review their changes before applying them.</p>
           <div class="welcome-actions">
-            <h2>Start</h2>
-            <button id="welcome-open" class="button primary" type="button">Open project</button>
-            <button id="welcome-models" class="button" type="button">Connect agents</button>
-            <button id="welcome-tools" class="button" type="button">Toolchain and languages</button>
+            <button id="welcome-open" class="button primary" type="button"><span class="icon icon-folder" aria-hidden="true"></span> Open project <kbd id="open-project-shortcut" aria-hidden="true">Ctrl+O</kbd></button>
+            <button id="welcome-models" class="button" type="button">Connect models</button>
           </div>
-          <div><h2>Recent projects</h2><div id="recent-projects"></div></div>
         </div>
+        <div class="welcome-overview">
+          <section class="welcome-card" aria-labelledby="recent-projects-title">
+            <div class="welcome-card-heading"><h2 id="recent-projects-title">Recent projects</h2></div>
+            <div id="recent-projects"></div>
+          </section>
+          <section class="welcome-card" aria-labelledby="connection-status-title">
+            <div class="welcome-card-heading"><h2 id="connection-status-title">Model connections</h2><button id="welcome-refresh" class="tool-button" type="button" aria-label="Refresh model connections" title="Refresh model connections">↻</button></div>
+            <dl class="connection-status" aria-live="polite">
+              <div><dt>Ollama</dt><dd id="welcome-ollama" data-state="waiting">Checking…</dd></div>
+              <div><dt>LM Studio</dt><dd id="welcome-lmstudio" data-state="waiting">Checking…</dd></div>
+              <div><dt>Cloud keys</dt><dd id="welcome-cloud" data-state="waiting">Checking…</dd></div>
+            </dl>
+          </section>
+        </div>
+        <button id="welcome-tools" class="welcome-toolchain" type="button">
+          <span class="welcome-tool-icon" aria-hidden="true">›_</span>
+          <span><strong>Toolchain and languages</strong><small>Build, tests, and detected languages</small></span>
+          <span class="welcome-arrow" aria-hidden="true"></span>
+        </button>
       </section>
       <nav id="agent-tabs" class="agent-tabs" aria-label="Open agent conversations" hidden></nav>
       <div class="tabs" aria-label="Workspace views">
@@ -139,6 +156,7 @@
         <div class="agent-list-heading">
           <button id="show-add-agent" class="button primary" type="button" aria-expanded="false" aria-controls="add-agent-form">+ Add agent</button>
         </div>
+        <p class="panel-placeholder">Open a project to assign work to agents.</p>
         <form id="add-agent-form" class="add-agent-form" hidden>
           <label class="sr-only" for="agent-name">Agent name</label>
           <input id="agent-name" placeholder="Agent name" maxlength="40" required>
@@ -178,7 +196,7 @@
   </main>
 
   <footer class="status-bar">
-    <div class="status-group"><button id="status-review" class="tool-button status-review" type="button">0 to accept</button><span id="workspace-status"><span class="status-dot"></span><span id="running-count">Local workspace</span></span></div>
+    <div class="status-group"><button id="status-review" class="tool-button status-review" type="button">0 to accept</button><span id="workspace-status"><span class="status-dot"></span><span id="running-count">No project open</span></span></div>
     <div class="status-group status-details"><span id="status-file">No file selected</span><span id="status-position" hidden></span><span id="status-encoding" hidden>UTF-8</span><span id="status-eol" hidden></span><span id="status-language" hidden></span></div>
   </footer>
 

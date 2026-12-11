@@ -6,6 +6,7 @@ type CheckResult = { name: string; passed: boolean; output: string }
 type Proposal = { id: string; files: FileDiff[]; manualText?: string; checks?: CheckResult[]; verifying?: boolean; verificationError?: string }
 type Usage = { input_tokens: number | null; output_tokens: number | null; api_cost_cents: number | null }
 type ThemePreference = 'light' | 'dark' | 'system'
+type LocalProvider = 'ollama' | 'lmstudio'
 type UsageTotals = { requests: number; reported: number; tokens: number; cents: number; unpriced: number }
 type ProposalResult = { id: string | null; files: FileDiff[]; cancelled?: boolean; usage?: Usage }
 type ManualResult = Omit<FileDiff, 'file'> & { id: string | null }
@@ -311,7 +312,7 @@ function showAgents() {
   statusReview.textContent = pending + ' to accept'
   statusReview.disabled = pending === 0
   topReview.disabled = pending === 0
-  byId('running-count').textContent = working ? working + ' running' : 'Local workspace'
+  byId('running-count').textContent = working ? working + ' running' : workspaceInfo ? 'Local workspace' : 'No project open'
 }
 
 function showScope() {
@@ -903,6 +904,7 @@ function workspaceSettingsKey(): string {
 function commandSettings(panel: HTMLElement) {
   panel.append(makeElement('h3', 'Verification commands'),
     makeElement('p', 'Checks run against a temporary copy of tracked files with the agent’s edits. Enter each command as a JSON array of arguments.'))
+  if (!workspaceInfo) panel.append(makeElement('p', 'Open a Git project to save its verification commands.'))
   const fields = ['Build', 'Tests', 'Sanitizers'].map(name => {
     const input = makeElement('input')
     input.setAttribute('aria-label', name + ' command')
@@ -944,26 +946,58 @@ function commandSettings(panel: HTMLElement) {
   panel.append(label, save, feedback)
 }
 
+function showConnection(id: LocalProvider | 'cloud', text: string, ready = false) {
+  const status = byId('welcome-' + id)
+  status.textContent = text
+  status.dataset.state = ready ? 'ready' : 'idle'
+}
+
+function showCloudKeys(keys: string[]) {
+  showConnection('cloud', keys.length ? keys.length + (keys.length === 1 ? ' key saved' : ' keys saved') : 'No keys saved', keys.length > 0)
+}
+
+async function localModels(provider: LocalProvider): Promise<string[]> {
+  try {
+    const { models } = await request<{ models: string[] }>('models?provider=' + provider)
+    showConnection(provider, models.length ? models.length + (models.length === 1 ? ' model' : ' models') : 'No models', models.length > 0)
+    return models
+  } catch (error) {
+    showConnection(provider, 'Unavailable')
+    throw error
+  }
+}
+
+async function refreshWelcomeConnections() {
+  const button = byId<HTMLButtonElement>('welcome-refresh')
+  button.disabled = true
+  await Promise.allSettled([
+    localModels('ollama'),
+    localModels('lmstudio'),
+    request<{ configured: string[] }>('provider-keys').then(result => showCloudKeys(result.configured), () => showConnection('cloud', 'Unavailable')),
+  ])
+  button.disabled = false
+}
+
 function agentConnections(panel: HTMLElement) {
   panel.append(makeElement('h3', 'Local models'))
   const local = makeElement('select')
   local.setAttribute('aria-label', 'Local server')
   local.append(new Option('Ollama · 127.0.0.1:11434', 'ollama'), new Option('LM Studio · 127.0.0.1:1234', 'lmstudio'))
-  const localModels = makeElement('p')
-  localModels.className = 'settings-message'
+  const localStatus = makeElement('p')
+  localStatus.className = 'settings-message'
   const load = action('Refresh models', async () => {
-    const server = local.value
+    const server = local.value === 'lmstudio' ? 'lmstudio' : 'ollama'
     load.disabled = true
-    localModels.dataset.error = 'false'
+    localStatus.dataset.error = 'false'
     try {
-      const result = await request<{ models: string[] }>('models?provider=' + server)
-      localModels.textContent = result.models.join(' · ') || 'No models found on this server.'
+      const models = await localModels(server)
+      localStatus.textContent = models.join(' · ') || 'No models found on this server.'
     } catch (error) {
-      localModels.textContent = errorText(error)
-      localModels.dataset.error = 'true'
+      localStatus.textContent = errorText(error)
+      localStatus.dataset.error = 'true'
     } finally { load.disabled = false }
   })
-  panel.append(local, load, localModels, makeElement('h3', 'Cloud API keys'),
+  panel.append(local, load, localStatus, makeElement('h3', 'Cloud API keys'),
     makeElement('p', 'Keys stay in the local server session. A cloud agent sends its assigned files to the provider you select.'))
   const feedback = makeElement('p')
   feedback.className = 'settings-message'
@@ -988,6 +1022,7 @@ function agentConnections(panel: HTMLElement) {
       try {
         const result = await request<{ configured: string[] }>('provider-keys', { provider: id, key: value })
         configuredKeys = result.configured
+        showCloudKeys(configuredKeys)
         input.value = ''
         feedback.textContent = name + (value ? ' key saved for this session.' : ' key removed.')
         feedback.dataset.error = 'false'
@@ -1009,6 +1044,7 @@ function agentConnections(panel: HTMLElement) {
   panel.append(feedback)
   void request<{ configured: string[] }>('provider-keys').then(result => {
     configuredKeys = result.configured
+    showCloudKeys(configuredKeys)
     entries.forEach(update => update())
   }).catch(error => {
     feedback.textContent = errorText(error)
@@ -1076,7 +1112,7 @@ function openSettings(start = 'Agents & Keys') {
           const language = fileLanguage(file)
           if (language !== 'Plain text') totals.set(language, (totals.get(language) ?? 0) + 1)
         }
-        if (!totals.size) content.append(makeElement('p', 'No supported file types detected in this project.'))
+        if (!totals.size) content.append(makeElement('p', workspaceInfo ? 'No supported file types detected in this project.' : 'Open a Git project to see its languages.'))
         for (const [language, count] of [...totals].sort(([a], [b]) => a.localeCompare(b))) {
           content.append(makeElement('p', language + ' · ' + count + (count === 1 ? ' file' : ' files')))
         }
@@ -1172,6 +1208,8 @@ byId('top-settings').onclick = () => openSettings()
 byId('project-settings').onclick = () => openSettings()
 byId('welcome-models').onclick = () => openSettings()
 byId('welcome-tools').onclick = () => openSettings('Toolchain')
+byId('welcome-refresh').onclick = () => void refreshWelcomeConnections()
+byId('open-project-shortcut').textContent = /Mac/.test(navigator.platform) ? '⌘O' : 'Ctrl+O'
 byId('run-checks').onclick = () => {
   if (checks.length) void verifyAgent(active)
   else openSettings('Toolchain')
@@ -1253,11 +1291,28 @@ function recentProjects(): string[] {
 function showRecentProjects() {
   const list = byId('recent-projects')
   list.replaceChildren(...recentProjects().map(path => {
-    const button = action(path.split(/[\\/]/).at(-1) || path, () => openProjectDialog(path))
-    button.append(makeElement('small', path))
+    const button = action('', () => openProjectDialog(path))
+    button.className = 'recent-project'
+    button.title = path
+    button.setAttribute('aria-description', path)
+    const segments = path.split(/[\\/]/).filter(Boolean)
+    const icon = makeElement('span')
+    icon.className = 'icon icon-folder'
+    icon.setAttribute('aria-hidden', 'true')
+    const title = makeElement('span')
+    title.className = 'stack'
+    const parent = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))) || path
+    const folder = makeElement('small', segments.length > 2 ? '…/' + segments.at(-2) : parent)
+    folder.setAttribute('aria-hidden', 'true')
+    title.append(makeElement('strong', segments.at(-1) || path), folder)
+    button.append(icon, title)
     return button
   }))
-  if (!list.childElementCount) list.append(makeElement('small', 'Your opened projects will appear here.'))
+  if (!list.childElementCount) {
+    const empty = makeElement('p', 'Projects you open appear here.')
+    empty.className = 'recent-empty'
+    list.append(empty)
+  }
 }
 
 function projectView(info: ProjectReply) {
@@ -1269,6 +1324,7 @@ function projectView(info: ProjectReply) {
   if (info.root === null) {
     project.textContent = 'Open project…'
     showRecentProjects()
+    void refreshWelcomeConnections()
     showAgents()
     controls()
     return

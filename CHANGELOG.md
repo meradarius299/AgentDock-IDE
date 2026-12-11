@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Redesign Welcome with recent-project shortcuts, model connection status, and a layout that adapts to narrow windows.
+- Update the README walkthrough to show Welcome in both light and dark mode and follow an agent proposal through verification and approval.
+
 ## 0.3.0
 
 - Open and switch local Git projects from a welcome screen with recent projects.
