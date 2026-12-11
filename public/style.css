@@ -101,7 +101,7 @@ small { font-size: 11px; }
 .workspace-heading h1 { font-family: ui-monospace, monospace; font-weight: 600; }
 #edit-state { margin-left: auto; white-space: nowrap; font-size: 11px; }
 .editor-view, .review-view { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-#editor, #diff { margin: 0; width: 100%; border: 0; border-radius: 0; background: transparent; font: 12px/1.7 ui-monospace, monospace; overflow: auto; tab-size: 4; }
+#editor { margin: 0; width: 100%; border: 0; border-radius: 0; background: transparent; font: 12px/1.7 ui-monospace, monospace; overflow: auto; tab-size: 4; }
 #editor { flex: 1; padding: 13px 15px; resize: none; white-space: pre; }
 .empty { display: grid; justify-items: center; align-content: center; text-align: center; gap: 7px; height: 100%; padding: 16px; }
 .empty-icon { display: grid; place-items: center; width: 32px; height: 32px; background: var(--select); color: var(--accent); border-radius: 7px; font-size: 17px; }
@@ -112,11 +112,6 @@ small { font-size: 11px; }
 .stats { color: var(--green); font: 11px ui-monospace, monospace; }
 .diff-card { min-height: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; }
 .diff-heading { padding: 7px 9px; background: var(--raised); color: var(--muted); border-bottom: 1px solid var(--line); font: 11px/1.5 ui-monospace, monospace; }
-#diff { line-height: 1.5; min-height: 44px; padding: 6px 0; color: var(--muted); }
-#diff > span { display: block; min-width: max-content; min-height: 1.5em; padding: 0 9px; }
-#diff .addition { color: var(--green); background: var(--green-fill); }
-#diff .deletion { color: var(--red); background: var(--red-fill); }
-#diff .hunk { color: var(--accent); background: var(--select); }
 
 .workspace-bottom { border-top: 1px solid var(--line); padding: 7px 9px 0; }
 .review-actions, .review-actions-end, .composer-controls { display: flex; align-items: center; gap: 6px; }
@@ -177,4 +172,29 @@ kbd { font: 10px ui-monospace, monospace; }
   .layout { grid-template-columns: minmax(0, 1fr); }
   .project-pane { min-height: 0; max-height: 260px; }
   .agent-content { display: block; }
+}
+
+.agent-list-heading { display: flex; padding: 9px 9px 4px; }
+.agent-list { display: grid; gap: 5px; padding: 5px 9px 9px; }
+.agent-card { margin: 0; width: 100%; text-align: left; }
+.agent-card[aria-pressed="true"] { border-color: var(--accent); background: var(--select); }
+.agent-card:hover { border-color: var(--accent); }
+.agent-card[data-working="true"] .agent-state { background: var(--surface); color: var(--accent); }
+.add-agent-form { display: flex; gap: 5px; padding: 5px 9px; }
+.add-agent-form input, .file-picker select { min-width: 0; flex: 1; padding: 5px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--input); }
+.scope-files { display: grid; gap: 4px; }
+.scope-file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scope .remove-file { min-height: 20px; padding: 0 5px; }
+.file-picker { display: flex; gap: 4px; margin-top: 6px; }
+.diffs { min-height: 0; overflow: auto; display: grid; align-content: start; gap: 8px; }
+.diff-card { flex: none; }
+.diff-content { margin: 0; padding: 6px 0; overflow: auto; color: var(--muted); font: 12px/1.5 ui-monospace, monospace; }
+.diff-content > span { display: block; min-width: max-content; min-height: 1.5em; padding: 0 9px; }
+.diff-content .addition { color: var(--green); background: var(--green-fill); }
+.diff-content .deletion { color: var(--red); background: var(--red-fill); }
+.diff-content .hunk { color: var(--accent); background: var(--select); }
+.diff-empty { color: var(--muted); padding: 10px 0; }
+@media (min-width: 471px) and (max-width: 800px) {
+  .agent-list-heading, .agent-list, .add-agent-form { grid-column: 1 / -1; }
+  .agent-list { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 }

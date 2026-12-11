@@ -10,10 +10,15 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use project::{Changes, Project};
+use project::{Change, Changes, FileEdit, Project};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{env, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    path::PathBuf,
+    sync::Arc,
+};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -97,6 +102,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/api/models", get(models))
         .route("/api/propose", post(propose))
         .route("/api/apply", post(apply))
+        .route("/api/agent-proposal", post(agent_proposal))
+        .route("/api/apply-agent", post(apply_agent))
+        .route("/api/discard-proposal", post(discard_proposal))
         .fallback(|| async { Problem::missing("Page not found.") })
         .layer(DefaultBodyLimit::max(REQUEST_LIMIT))
         .layer(middleware::from_fn_with_state(state.clone(), local_only))
@@ -209,14 +217,111 @@ async fn propose(State(app): State<App>, Json(input): Json<ProposalInput>) -> Re
     }
     let diff = app.project.diff(&current.content, &next).await?;
     let (added, removed) = project::count_changes(&diff);
-    let id = app
-        .changes
-        .lock()
-        .await
-        .insert(input.file, current.content, next);
+    let id = app.changes.lock().await.insert(vec![Change {
+        file: input.file,
+        before: current.content,
+        next,
+    }])?;
     Ok(Json(
         json!({ "id": id.to_string(), "diff": diff, "added": added, "removed": removed }),
     ))
+}
+
+#[derive(Deserialize)]
+struct AgentInput {
+    files: Vec<String>,
+    provider: providers::Provider,
+    model: String,
+    task: String,
+}
+
+async fn agent_proposal(
+    State(app): State<App>,
+    Json(input): Json<AgentInput>,
+) -> Result<Json<Value>> {
+    if input.files.is_empty()
+        || input.files.len() > 12
+        || input.files.iter().collect::<HashSet<_>>().len() != input.files.len()
+    {
+        return Err(Problem::bad("Select between 1 and 12 distinct files."));
+    }
+    if input.model.trim().is_empty() || input.task.trim().is_empty() || input.task.len() > 12_000 {
+        return Err(Problem::bad("Choose a model and enter a task under 12 KB."));
+    }
+
+    let current = {
+        let _changes = app.changes.lock().await;
+        let paths: Vec<_> = input.files.iter().map(String::as_str).collect();
+        app.project.sources(&paths).await?
+    };
+    if current
+        .iter()
+        .map(|source| source.content.len())
+        .sum::<usize>()
+        > 160_000
+    {
+        return Err(Problem::bad("Select files under 160 KB in total."));
+    }
+    let snapshots: Vec<_> = input
+        .files
+        .into_iter()
+        .zip(current)
+        .map(|(file, source)| FileEdit {
+            file,
+            content: source.content,
+        })
+        .collect();
+    let edits = input
+        .provider
+        .revise_files(&app.client, &input.model, &input.task, &snapshots)
+        .await?;
+    if edits.iter().map(|edit| edit.content.len()).sum::<usize>() > 160_000 {
+        return Err(Problem(
+            StatusCode::BAD_GATEWAY,
+            "The model returned more than 160 KB of edits.",
+        ));
+    }
+    let count = edits.len();
+    let mut edits: HashMap<_, _> = edits
+        .into_iter()
+        .map(|edit| (edit.file, edit.content))
+        .collect();
+    if edits.len() != count
+        || edits
+            .keys()
+            .any(|file| !snapshots.iter().any(|snapshot| &snapshot.file == file))
+    {
+        return Err(Problem(
+            StatusCode::BAD_GATEWAY,
+            "The model returned duplicate edits or files outside its scope.",
+        ));
+    }
+
+    let mut changes = Vec::new();
+    let mut diffs = Vec::new();
+    for FileEdit {
+        file,
+        content: before,
+    } in snapshots
+    {
+        let Some(next) = edits.remove(&file) else {
+            continue;
+        };
+        project::validate_text(&next)?;
+        if next == before {
+            continue;
+        }
+        let diff = app.project.diff(&before, &next).await?;
+        let (added, removed) = project::count_changes(&diff);
+        diffs.push(json!({ "file": file, "diff": diff, "added": added, "removed": removed }));
+        changes.push(Change { file, before, next });
+    }
+    let id = if changes.is_empty() {
+        None
+    } else {
+        Some(app.changes.lock().await.insert(changes)?.to_string())
+    };
+    Ok(Json(json!({ "id": id, "files": diffs })))
 }
 
 #[derive(Deserialize)]
@@ -224,9 +329,36 @@ struct ApplyInput {
     id: String,
 }
 
+impl ApplyInput {
+    fn proposal_id(&self) -> Result<Uuid> {
+        Uuid::parse_str(&self.id).map_err(|_| Problem::missing("Generate a new proposal."))
+    }
+}
+
 async fn apply(State(app): State<App>, Json(input): Json<ApplyInput>) -> Result<Json<Value>> {
-    let id =
-        Uuid::parse_str(&input.id).map_err(|_| Problem::missing("Generate a new proposal."))?;
-    let content = app.changes.lock().await.apply(&app.project, id).await?;
-    Ok(Json(json!({ "content": content })))
+    let files = app
+        .changes
+        .lock()
+        .await
+        .apply(&app.project, input.proposal_id()?, true)
+        .await?;
+    Ok(Json(json!({ "content": files[0].content })))
+}
+
+async fn apply_agent(State(app): State<App>, Json(input): Json<ApplyInput>) -> Result<Json<Value>> {
+    let files = app
+        .changes
+        .lock()
+        .await
+        .apply(&app.project, input.proposal_id()?, false)
+        .await?;
+    Ok(Json(json!({ "files": files })))
+}
+
+async fn discard_proposal(
+    State(app): State<App>,
+    Json(input): Json<ApplyInput>,
+) -> Result<Json<Value>> {
+    app.changes.lock().await.discard(input.proposal_id()?);
+    Ok(Json(json!({})))
 }

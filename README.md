@@ -1,19 +1,20 @@
 # AgentDock IDE
 
-AgentDock is a local coding workspace for reviewing edits from Ollama and LM Studio. Open a Git repository, select a tracked file, describe a change, and review the diff before applying it.
+AgentDock is a local coding workspace for reviewing edits from Ollama and LM Studio. Open a Git repository, assign tracked files to an agent, describe a change, and review the diff before applying it.
 
-## Watch a local edit
+## Watch two agents work in parallel
 
-![AgentDock demo: open a tracked file, load an Ollama model, submit a task, inspect the diff, apply the change, and switch themes](docs/demo.gif)
+![Two AgentDock agents work on separate proposals, with one editing two files and the other editing documentation](docs/demo.gif)
 
-The recording uses the AgentDock interface and a simulated Ollama response so the demo is repeatable.
+The recording uses the AgentDock interface and a simulated Ollama server so the demo is repeatable. Use the theme button in the top bar to switch between light and dark.
 
-1. Open a tracked file from the **Project** panel.
-2. Select **Ollama**, click **Load models**, and choose a model.
-3. Enter a task and click **Propose changes**.
-4. Review the diff under **Changes**, then click **Apply changes** to write the edit to your working tree.
+## Run agents in parallel
 
-Use the theme button in the top bar to switch between light and dark.
+1. Open a file in **Project** or assign files under **Working on**. An agent can use up to 12 tracked UTF-8 files within a 160 KB total input.
+2. Select the model and send the task. Click **Add agent** to configure and start another while the first is running.
+3. Select an agent under **Agents** and open its **Changes** tab. Review the diff for each file, then choose **Accept diff** or **Discard proposal** for that agent.
+
+Agents work from snapshots of their assigned files. Accepting a proposal writes the changed files into the working tree. If another agent or editor already changed one of those files, AgentDock rejects the proposal so you can generate it again.
 
 ## Run locally
 
@@ -32,12 +33,12 @@ The server binds to loopback. Set `AGENTDOCK_PORT` to change the interface port.
 
 | Language | Role |
 | --- | --- |
-| TypeScript | File browser, editor, model controls and diff review in the local web interface |
-| Rust | Local HTTP server, Git and filesystem operations, model connectors and proposal lifecycle |
-| C++23 | Unified diff analysis and added/removed line counts, compiled into the Rust backend |
-| Python | End-to-end tests with a temporary Git repository and simulated Ollama and LM Studio servers |
+| [TypeScript](src/app.ts) | File browser, editor, model controls and diff review in the local web interface |
+| [Rust](backend/src) | Local HTTP server, Git and filesystem operations, model connectors and proposal lifecycle |
+| [C++23](core/diff_stats.cpp) | Unified diff analysis and added/removed line counts, compiled into the Rust backend |
+| [Python](tests/test_agentdock.py) | End-to-end tests with a temporary Git repository and simulated Ollama and LM Studio servers |
 
-AgentDock supports single-file edits for tracked UTF-8 files. Proposals stay in memory until applied. Accepted changes go to the current working tree, and stale proposals are rejected.
+Agent proposals stay in memory for the current session until accepted or discarded.
 
 ## Development
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run multiple local agents in parallel, review their file changes separately, and accept or discard each proposal.
+
 - Build the interface from TypeScript and run the local backend in Rust.
 - Show added and removed line counts from the C++23 diff analyzer.
 - Exercise Ollama, LM Studio, and manual edits using Python integration tests.

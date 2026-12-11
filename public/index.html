@@ -59,10 +59,7 @@
 
       <section id="review-view" class="review-view" aria-label="Changes" hidden>
         <div class="review-heading"><h2>Proposed changes</h2><span id="diff-stats" class="stats"></span></div>
-        <div class="diff-card">
-          <div class="diff-heading"><span class="icon icon-file" aria-hidden="true"></span><strong id="diff-file">No file selected</strong></div>
-          <pre id="diff" aria-label="Proposed diff" tabindex="0">Generate a proposal or review an edit to see the diff.</pre>
-        </div>
+        <div id="diffs" class="diffs"></div>
       </section>
 
       <div class="workspace-bottom">
@@ -70,12 +67,12 @@
           <button id="review-edit" class="button" type="button" disabled>Review edit</button>
           <div class="review-actions-end">
             <button id="discard" class="button quiet" type="button" disabled>Discard proposal</button>
-            <button id="apply" class="button accept" type="button" disabled>Apply changes</button>
+            <button id="apply" class="button accept" type="button" disabled>Accept diff</button>
           </div>
         </div>
         <form id="task-form" class="composer">
           <label class="sr-only" for="task">Task</label>
-          <textarea id="task" rows="2" placeholder="Message the local assistant about this file…" required></textarea>
+          <textarea id="task" rows="2" placeholder="Message the selected agent…" required></textarea>
           <div class="composer-controls">
             <span class="shortcut"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
             <button id="propose" class="button primary" type="submit" disabled>Propose changes <span aria-hidden="true">↑</span></button>
@@ -88,14 +85,23 @@
     <aside class="pane agent" aria-labelledby="agents-title">
       <div class="pane-heading"><h2 id="agents-title">Agents</h2><span class="local-label"><span></span>Local</span></div>
       <div class="agent-content">
-        <div class="agent-card">
-          <span class="agent-avatar" aria-hidden="true">⌁</span>
-          <div class="stack"><strong>Local assistant</strong><small id="agent-model">Ollama</small></div>
-          <span id="agent-state" class="agent-state">Ready</span>
+        <div class="agent-list-heading">
+          <button id="show-add-agent" class="button primary" type="button" aria-expanded="false" aria-controls="add-agent-form">+ Add agent</button>
         </div>
+        <form id="add-agent-form" class="add-agent-form" hidden>
+          <label class="sr-only" for="agent-name">Agent name</label>
+          <input id="agent-name" placeholder="Agent name" maxlength="40" required>
+          <button class="button" type="submit">Add</button>
+        </form>
+        <div id="agent-list" class="agent-list" aria-label="Select an agent"></div>
         <section class="agent-section" aria-labelledby="scope-title">
           <h3 id="scope-title">Working on</h3>
-          <div class="scope"><span class="icon icon-file" aria-hidden="true"></span><span id="scope-file">No file selected</span></div>
+          <div id="scope-files" class="scope-files"></div>
+          <div class="file-picker">
+            <label class="sr-only" for="file-picker">File to assign</label>
+            <select id="file-picker"></select>
+            <button id="assign-file" class="button" type="button">Assign</button>
+          </div>
         </section>
         <section class="agent-section model-settings" aria-labelledby="connection-title">
           <h3 id="connection-title">Model connection</h3>

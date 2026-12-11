@@ -1,5 +1,6 @@
 """Exercise the local server against a throwaway repo and both model protocols."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,8 @@ BINARY = ROOT / "backend" / "target" / "debug" / ("agentdock.exe" if os.name == 
 
 
 class MockModel(BaseHTTPRequestHandler):
+    rendezvous = None
+
     def log_message(self, *_):
         pass
 
@@ -38,6 +41,17 @@ class MockModel(BaseHTTPRequestHandler):
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         task = json.loads(payload["messages"][1]["content"])
+        if "files" in task:
+            self.multi_file_reply(task)
+            return
+        if task["task"] == "Parallel B" and self.rendezvous is not None:
+            try:
+                self.rendezvous.wait(timeout=3)
+            except threading.BrokenBarrierError:
+                self.send_json({}, 503)
+                return
+            self.send_json({"message": {"content": "parallel B\n"}})
+            return
         if payload["model"] != "test-coder" or task["file"] != "sample.txt" or task["content"] != "before\n":
             self.send_json({}, 400)
         elif self.path == "/api/chat":
@@ -48,6 +62,22 @@ class MockModel(BaseHTTPRequestHandler):
             self.send_json({}, 404)
 
 
+    def multi_file_reply(self, task):
+        if task["task"] == "Parallel A" and self.rendezvous is not None:
+            try:
+                self.rendezvous.wait(timeout=3)
+            except threading.BrokenBarrierError:
+                self.send_json({}, 503)
+                return
+        edits = [
+            {"file": source["file"], "content": task["task"] + " " + source["content"]}
+            for source in task["files"]
+        ]
+        if task["task"] == "Out of scope":
+            edits[0]["file"] = "unassigned.txt"
+        self.send_json({"message": {"content": json.dumps({"edits": edits})}})
+
+
 class AgentDockTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -56,6 +86,8 @@ class AgentDockTests(unittest.TestCase):
         cls.repo = Path(temp.name)
         cls.file = cls.repo / "sample.txt"
         cls.file.write_bytes(b"before\n")
+        cls.extra = cls.repo / "second.txt"
+        cls.extra.write_bytes(b"second\n")
         subprocess.run(["git", "init", "-q", str(cls.repo)], check=True)
         subprocess.run(["git", "-C", str(cls.repo), "add", "."], check=True)
 
@@ -106,6 +138,7 @@ class AgentDockTests(unittest.TestCase):
 
     def setUp(self):
         self.file.write_bytes(b"before\n")
+        self.extra.write_bytes(b"second\n")
 
     def test_ui_and_both_model_protocols(self):
         self.assertIn(b"AgentDock IDE", self.request("/"))
@@ -136,6 +169,44 @@ class AgentDockTests(unittest.TestCase):
         self.request("/api/apply", {"id": proposal["id"]})
         self.assertEqual(self.file.read_bytes(), b"manual\n")
         self.request("/api/source?file=untracked.txt", expected=404)
+
+
+    def agent_proposal(self, task, files=("sample.txt", "second.txt"), expected=200):
+        return self.request("/api/agent-proposal", {
+            "files": files, "provider": "ollama", "model": "test-coder", "task": task
+        }, expected=expected)
+
+    def test_agents_run_in_parallel_and_review_independently(self):
+        MockModel.rendezvous = threading.Barrier(2)
+        try:
+            with ThreadPoolExecutor(2) as workers:
+                first = workers.submit(self.agent_proposal, "Parallel A")
+                second = workers.submit(self.agent_proposal, "Parallel B", ("sample.txt",))
+                first, second = first.result(), second.result()
+        finally:
+            MockModel.rendezvous = None
+
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual([file["file"] for file in first["files"]], ["sample.txt", "second.txt"])
+        self.assertEqual([file["file"] for file in second["files"]], ["sample.txt"])
+        self.assertEqual(self.file.read_bytes(), b"before\n")
+        self.assertEqual(self.extra.read_bytes(), b"second\n")
+        self.request("/api/apply-agent", {"id": second["id"]})
+        self.assertEqual(self.file.read_bytes(), b"parallel B\n")
+        self.request("/api/apply-agent", {"id": first["id"]}, expected=409)
+        self.assertEqual(self.extra.read_bytes(), b"second\n")
+
+    def test_accept_whole_batch_and_reject_unassigned_paths(self):
+        self.agent_proposal("Out of scope", expected=502)
+        proposal = self.agent_proposal("Update")
+        self.request("/api/apply", {"id": proposal["id"]}, expected=400)
+        applied = self.request("/api/apply-agent", {"id": proposal["id"]})
+        self.assertEqual(len(applied["files"]), 2)
+        self.assertEqual(self.file.read_bytes(), b"Update before\n")
+        self.assertEqual(self.extra.read_bytes(), b"Update second\n")
+        discarded = self.agent_proposal("Next")
+        self.request("/api/discard-proposal", {"id": discarded["id"]})
+        self.request("/api/apply-agent", {"id": discarded["id"]}, expected=404)
 
 
 if __name__ == "__main__":
