@@ -2,7 +2,9 @@ export {}
 
 type FileDiff = { file: string; diff: string; added: number; removed: number }
 type Proposal = { id: string; files: FileDiff[]; manualText?: string }
-type ProposalResult = { id: string | null; files: FileDiff[]; cancelled?: boolean }
+type Usage = { input_tokens: number | null; output_tokens: number | null; api_cost_cents: number }
+type UsageTotals = { requests: number; reported: number; tokens: number; cents: number }
+type ProposalResult = { id: string | null; files: FileDiff[]; cancelled?: boolean; usage?: Usage }
 type ManualResult = Omit<FileDiff, 'file'> & { id: string | null }
 type Agent = {
   name: string
@@ -77,6 +79,116 @@ let editorBusy = false
 let active = createAgent('Local assistant')
 const agents = [active]
 const openFolders = new Set<string>()
+const sessionUsageKey = 'agentdock-session-usage'
+const todayUsageKey = 'agentdock-today-usage'
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const numbers = new Intl.NumberFormat()
+let sessionUsage = readUsage(sessionStorage, sessionUsageKey)
+
+function readUsage(storage: Storage, key: string, day?: string): UsageTotals {
+  const empty = { requests: 0, reported: 0, tokens: 0, cents: 0 }
+  try {
+    const saved = JSON.parse(storage.getItem(key) ?? 'null')
+    if (!saved || saved.day !== day) return empty
+    const totals = saved.totals
+    if (Object.keys(empty).every(field => Number.isSafeInteger(totals?.[field]) && totals[field] >= 0)) {
+      return totals
+    }
+  } catch {
+    // The meter can still show current usage when browser storage is unavailable.
+  }
+  return empty
+}
+
+function saveUsage(storage: Storage, key: string, totals: UsageTotals, day?: string) {
+  try {
+    storage.setItem(key, JSON.stringify({ totals, day }))
+  } catch {
+    // Browser settings may prevent saving usage between reloads.
+  }
+}
+
+function todayKey(): string {
+  const date = new Date()
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-')
+}
+
+let observedDay = todayKey()
+let todayUsage = readUsage(localStorage, todayUsageKey, observedDay)
+
+function showUsageTotals() {
+  const day = todayKey()
+  if (day !== observedDay) {
+    observedDay = day
+    todayUsage = readUsage(localStorage, todayUsageKey, day)
+  }
+  byId('session-cost').textContent = dollars.format(sessionUsage.cents / 100)
+  byId('today-cost').textContent = dollars.format(todayUsage.cents / 100)
+}
+
+async function recordUsage(usage: Usage) {
+  const add = (totals: UsageTotals): UsageTotals => ({
+    requests: totals.requests + 1,
+    reported: totals.reported + Number(usage.input_tokens !== null || usage.output_tokens !== null),
+    tokens: totals.tokens + (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0),
+    cents: totals.cents + usage.api_cost_cents,
+  })
+  sessionUsage = add(sessionUsage)
+  saveUsage(sessionStorage, sessionUsageKey, sessionUsage)
+  const updateToday = () => {
+    showUsageTotals()
+    const saved = readUsage(localStorage, todayUsageKey, observedDay)
+    todayUsage = add(saved.requests >= todayUsage.requests ? saved : todayUsage)
+    saveUsage(localStorage, todayUsageKey, todayUsage, observedDay)
+    showUsageTotals()
+  }
+  if (navigator.locks) {
+    await navigator.locks.request(todayUsageKey, updateToday).catch(updateToday)
+  } else {
+    updateToday()
+  }
+}
+
+function showUsageDialog() {
+  showUsageTotals()
+  const panel = document.createElement('div')
+  panel.className = 'usage-panel'
+  for (const [label, totals] of [['This session', sessionUsage], ['Today', todayUsage]] as const) {
+    const section = document.createElement('section')
+    const heading = document.createElement('h3')
+    heading.textContent = label
+    const details = document.createElement('dl')
+    for (const [label, value] of [
+      ['API cost', dollars.format(totals.cents / 100)],
+      ['Model responses', numbers.format(totals.requests)],
+      ['Reported tokens', totals.reported ? numbers.format(totals.tokens) : '—'],
+    ]) {
+      const term = document.createElement('dt')
+      term.textContent = label
+      const valueNode = document.createElement('dd')
+      valueNode.textContent = value
+      details.append(term, valueNode)
+    }
+    section.append(heading, details)
+    panel.append(section)
+  }
+  const note = document.createElement('p')
+  note.textContent = 'Ollama and LM Studio run locally. Token totals include the counts reported by the model server.'
+  panel.append(note)
+  openDialog('Model usage', panel)
+}
+
+byId('session-meter').onclick = showUsageDialog
+byId('today-meter').onclick = showUsageDialog
+window.addEventListener('focus', showUsageTotals)
+window.addEventListener('storage', event => {
+  if (event.key !== todayUsageKey) return
+  observedDay = todayKey()
+  todayUsage = readUsage(localStorage, todayUsageKey, observedDay)
+  showUsageTotals()
+})
+showUsageTotals()
+
 
 function selectView(review: boolean) {
   editorView.hidden = review
@@ -521,6 +633,7 @@ taskForm.onsubmit = async event => {
     const result = await request<ProposalResult>('agent-proposal', {
       run, files: scope, provider: agent.provider, model: agent.model, task: agent.task,
     })
+    if (result.usage) await recordUsage(result.usage)
     if (result.id) agent.proposal = { id: result.id, files: result.files }
     message(agent, result.cancelled ? 'Agent run stopped.' :
       agent.proposal ? 'Review the diff before accepting.' : 'The model returned no changes.')

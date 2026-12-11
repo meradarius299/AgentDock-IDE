@@ -55,9 +55,9 @@ class MockModel(BaseHTTPRequestHandler):
         if payload["model"] != "test-coder" or task["file"] != "sample.txt" or task["content"] != "before\n":
             self.send_json({}, 400)
         elif self.path == "/api/chat":
-            self.send_json({"message": {"content": "ollama revision\n"}})
+            self.send_json({"message": {"content": "ollama revision\n"}, "prompt_eval_count": 24, "eval_count": 6})
         elif self.path == "/v1/chat/completions":
-            self.send_json({"choices": [{"message": {"content": "lmstudio revision\n"}}]})
+            self.send_json({"choices": [{"message": {"content": "lmstudio revision\n"}}], "usage": {"prompt_tokens": 18, "completion_tokens": 5}})
         else:
             self.send_json({}, 404)
 
@@ -75,7 +75,7 @@ class MockModel(BaseHTTPRequestHandler):
         ]
         if task["task"] == "Out of scope":
             edits[0]["file"] = "unassigned.txt"
-        self.send_json({"message": {"content": json.dumps({"edits": edits})}})
+        self.send_json({"message": {"content": json.dumps({"edits": edits})}, "prompt_eval_count": 49, "eval_count": 21})
 
 
 class AgentDockTests(unittest.TestCase):
@@ -154,6 +154,10 @@ class AgentDockTests(unittest.TestCase):
                 })
                 self.assertIn("+" + provider + " revision", proposal["diff"])
                 self.assertEqual((proposal["added"], proposal["removed"]), (1, 1))
+                input_tokens, output_tokens = (24, 6) if provider == "ollama" else (18, 5)
+                self.assertEqual(proposal["usage"], {
+                    "input_tokens": input_tokens, "output_tokens": output_tokens, "api_cost_cents": 0
+                })
                 self.assertEqual(self.file.read_bytes(), b"before\n")
                 self.request("/api/apply", {"id": proposal["id"]})
                 self.assertEqual(self.file.read_bytes(), (provider + " revision\n").encode())
@@ -200,6 +204,7 @@ class AgentDockTests(unittest.TestCase):
         self.agent_proposal("Out of scope", expected=502)
         proposal = self.agent_proposal("Update")
         self.request("/api/apply", {"id": proposal["id"]}, expected=400)
+        self.assertEqual(proposal["usage"], {"input_tokens": 49, "output_tokens": 21, "api_cost_cents": 0})
         applied = self.request("/api/apply-agent", {"id": proposal["id"]})
         self.assertEqual(len(applied["files"]), 2)
         self.assertEqual(self.file.read_bytes(), b"Update before\n")

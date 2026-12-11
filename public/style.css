@@ -263,3 +263,16 @@ kbd { font: 10px ui-monospace, monospace; }
 }
 .file-details { max-width: 100px; }
 #top-language { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.session-meter { gap: 5px; font-size: 10px; font-weight: 670; }
+.session-meter > span { text-transform: uppercase; }
+.session-meter strong, .pane-foot .session-meter strong { color: var(--accent); font: 700 11px ui-monospace, monospace; }
+.project-foot { padding-right: 5px; }
+.project-foot .session-meter { min-height: 23px; }
+.usage-panel { display: grid; gap: 12px; }
+.usage-panel p { color: var(--muted); }
+.usage-panel dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 4px 0 0; }
+.usage-panel dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 470px) {
+  #top-review, #top-layout, #top-add-agent { display: none; }
+}

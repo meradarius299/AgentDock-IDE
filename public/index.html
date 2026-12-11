@@ -23,6 +23,7 @@
       <button id="top-stop" class="tool-button icon-button" type="button" aria-label="Stop selected agent" title="Stop selected agent" disabled><span class="icon icon-stop" aria-hidden="true"></span></button>
       <button id="top-layout" class="tool-button icon-button" type="button" aria-label="Focus workspace" aria-pressed="false" title="Focus workspace"><span aria-hidden="true">▣</span></button>
       <span class="tool-divider" aria-hidden="true"></span>
+      <button id="session-meter" class="tool-button session-meter" type="button" aria-label="Session usage" title="Session usage"><span>Session</span><strong id="session-cost">$0.00</strong></button>
       <button id="top-add-agent" class="tool-button icon-button" type="button" aria-label="New agent" title="New agent"><span aria-hidden="true">＋</span></button>
       <button id="top-search" class="tool-button icon-button" type="button" aria-label="Find file" title="Find file (Ctrl+P)"><span class="icon icon-search" aria-hidden="true"></span></button>
       <button id="theme" class="tool-button theme-button" type="button" title="Change theme">
@@ -54,7 +55,10 @@
         <input id="filter" type="search" aria-label="Filter tracked files" placeholder="Find a file">
       </div>
       <nav id="files" aria-label="Tracked files"></nav>
-      <footer class="pane-foot"><span>Tracked files</span><strong id="file-count"></strong></footer>
+      <footer class="pane-foot project-foot">
+        <span>Tracked files <strong id="file-count"></strong></span>
+        <button id="today-meter" class="tool-button session-meter" type="button" aria-label="Today's usage" title="Today's usage"><span>Today</span><strong id="today-cost">$0.00</strong></button>
+      </footer>
     </aside>
 
     <section class="pane workspace" aria-label="Editor and review">

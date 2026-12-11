@@ -197,8 +197,8 @@ struct ProposalInput {
 
 async fn propose(State(app): State<App>, Json(input): Json<ProposalInput>) -> Result<Json<Value>> {
     let current = app.project.source(&input.file).await?;
-    let next = match input.replacement {
-        Some(replacement) => replacement,
+    let (next, usage) = match input.replacement {
+        Some(replacement) => (replacement, None),
         None => {
             let provider = input
                 .provider
@@ -213,15 +213,16 @@ async fn propose(State(app): State<App>, Json(input): Json<ProposalInput>) -> Re
                 .as_deref()
                 .filter(|task| !task.trim().is_empty() && task.len() <= 12_000)
                 .ok_or_else(|| Problem::bad("Enter a task under 12 KB."))?;
-            provider
+            let (content, usage) = provider
                 .revise(&app.client, model, task, &input.file, &current.content)
-                .await?
+                .await?;
+            (content, Some(usage))
         }
     };
     project::validate_text(&next)?;
     if next == current.content {
         return Ok(Json(
-            json!({ "id": null, "diff": "", "added": 0, "removed": 0 }),
+            json!({ "id": null, "diff": "", "added": 0, "removed": 0, "usage": usage }),
         ));
     }
     let diff = app.project.diff(&current.content, &next).await?;
@@ -232,7 +233,7 @@ async fn propose(State(app): State<App>, Json(input): Json<ProposalInput>) -> Re
         next,
     }])?;
     Ok(Json(
-        json!({ "id": id.to_string(), "diff": diff, "added": added, "removed": removed }),
+        json!({ "id": id.to_string(), "diff": diff, "added": added, "removed": removed, "usage": usage }),
     ))
 }
 
@@ -327,7 +328,7 @@ async fn build_agent_proposal(app: &App, input: AgentInput) -> Result<Json<Value
             content: source.content,
         })
         .collect();
-    let edits = input
+    let (edits, usage) = input
         .provider
         .revise_files(&app.client, &input.model, &input.task, &snapshots)
         .await?;
@@ -377,7 +378,7 @@ async fn build_agent_proposal(app: &App, input: AgentInput) -> Result<Json<Value
     } else {
         Some(app.changes.lock().await.insert(changes)?.to_string())
     };
-    Ok(Json(json!({ "id": id, "files": diffs })))
+    Ok(Json(json!({ "id": id, "files": diffs, "usage": usage })))
 }
 
 #[derive(Deserialize)]
