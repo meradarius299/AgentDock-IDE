@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+- Show session and daily API cost and reported token counts.
+- Open workspace settings from the toolbar or Project panel. Choose light, dark, or system appearance.
 
 - Add workspace commands, sidebars, agent cancellation, Git status, and file metadata in the status bar.
 

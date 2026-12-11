@@ -3,6 +3,7 @@ export {}
 type FileDiff = { file: string; diff: string; added: number; removed: number }
 type Proposal = { id: string; files: FileDiff[]; manualText?: string }
 type Usage = { input_tokens: number | null; output_tokens: number | null; api_cost_cents: number }
+type ThemePreference = 'light' | 'dark' | 'system'
 type UsageTotals = { requests: number; reported: number; tokens: number; cents: number }
 type ProposalResult = { id: string | null; files: FileDiff[]; cancelled?: boolean; usage?: Usage }
 type ManualResult = Omit<FileDiff, 'file'> & { id: string | null }
@@ -203,12 +204,23 @@ function setTheme(dark: boolean) {
   theme.querySelector('.theme-glyph')!.textContent = dark ? '☼' : '☾'
 }
 
-setTheme(localStorage.getItem('agentdock-theme') === 'dark')
-theme.onclick = () => {
-  const dark = document.documentElement.dataset.theme !== 'dark'
-  setTheme(dark)
-  localStorage.setItem('agentdock-theme', dark ? 'dark' : 'light')
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
+const savedTheme = localStorage.getItem('agentdock-theme')
+let themePreference: ThemePreference = savedTheme === 'dark' || savedTheme === 'system' ? savedTheme : 'light'
+
+function applyThemePreference() {
+  setTheme(themePreference === 'dark' || (themePreference === 'system' && systemTheme.matches))
 }
+
+function chooseTheme(preference: ThemePreference) {
+  themePreference = preference
+  localStorage.setItem('agentdock-theme', preference)
+  applyThemePreference()
+}
+
+applyThemePreference()
+systemTheme.addEventListener('change', applyThemePreference)
+theme.onclick = () => chooseTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')
 
 editorTab.onclick = () => selectView(false)
 reviewTab.onclick = () => selectView(true)
@@ -741,6 +753,25 @@ function openDialog(title: string, content: string | HTMLElement) {
   if (!workbenchDialog.open) workbenchDialog.showModal()
 }
 
+function openSettings() {
+  const panel = byId<HTMLTemplateElement>('settings-template').content.firstElementChild!.cloneNode(true) as HTMLElement
+  openDialog('Settings', panel)
+  const themeChoice = byId<HTMLSelectElement>('settings-theme')
+  const projectChoice = byId<HTMLInputElement>('settings-project')
+  const agentsChoice = byId<HTMLInputElement>('settings-agents')
+  themeChoice.value = themePreference
+  projectChoice.checked = layout.dataset.project !== 'closed'
+  agentsChoice.checked = layout.dataset.agents !== 'closed'
+  themeChoice.onchange = () => chooseTheme(themeChoice.value as ThemePreference)
+  projectChoice.onchange = () => togglePanel('project', projectChoice.checked)
+  agentsChoice.onchange = () => togglePanel('agents', agentsChoice.checked)
+  byId('settings-models').onclick = () => {
+    workbenchDialog.close()
+    focusAgentControl(provider)
+  }
+  byId('settings-usage').onclick = showUsageDialog
+}
+
 async function gitDialog(title: string) {
   const output = document.createElement('pre')
   output.className = 'dialog-git'
@@ -813,7 +844,8 @@ topReview.onclick = openPendingReview
 statusReview.onclick = openPendingReview
 byId('rail-activity').onclick = showActivity
 byId('rail-model').onclick = () => focusAgentControl(provider)
-byId('top-settings').onclick = () => focusAgentControl(provider)
+byId('top-settings').onclick = openSettings
+byId('project-settings').onclick = openSettings
 byId('rail-scope').onclick = () => focusAgentControl(filePicker)
 byId('top-add-agent').onclick = () => {
   focusAgentControl(addAgent)

@@ -6,7 +6,7 @@ AgentDock opens a Git repository as a workspace for **Ollama and LM Studio**. Gi
 
 ![Two AgentDock agents work in parallel and submit separate diffs](docs/demo.gif)
 
-**[Source releases](https://github.com/meradarius299/AgentDock-IDE/releases)** · [Quick start](#quick-start) · [Highlights](#highlights) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Languages](#languages-and-architecture)
+**[Download the latest source release](https://github.com/meradarius299/AgentDock-IDE/releases/latest)** · [Quick start](#quick-start) · [Highlights](#highlights) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Languages](#languages-and-architecture)
 
 ## Highlights
 
@@ -34,13 +34,15 @@ The **Session** button in the toolbar and **Today** in the project panel open th
 
 ### Edit and navigate your project
 
-Browse the Git file tree, search with **Ctrl+P** or **Cmd+P**, and switch between the editor and diff. Review manual edits with **Review edit**. The status bar shows the active file's language, encoding, and line endings. Use the theme button to switch between light and dark.
+Browse the Git file tree, search with **Ctrl+P** or **Cmd+P**, and switch between the editor and diff. Review manual edits with **Review edit**. The status bar shows the active file's language, encoding, and line endings. Use the theme button to switch between light and dark. Open **Settings** from the toolbar or the Project panel to use the system theme, configure panels, or jump to model settings.
 
 ![AgentDock in dark mode with the source editor, project tree, and agent panel](docs/screenshots/editor-dark.webp)
 
+<img src="docs/screenshots/settings.webp" alt="The Settings dialog with appearance and workspace options" width="500">
+
 ## Download
 
-The [releases page](https://github.com/meradarius299/AgentDock-IDE/releases) provides tagged source archives. The demo and instructions on this page refer to the current `main` branch. Clone `main` to use the current interface and follow [Build from source](#build-from-source).
+Download the latest source archive from [GitHub Releases](https://github.com/meradarius299/AgentDock-IDE/releases/latest), or clone `main`. Follow [Build from source](#build-from-source) to run AgentDock.
 
 ## Quick start
 

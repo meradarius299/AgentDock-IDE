@@ -253,7 +253,7 @@ kbd { font: 10px ui-monospace, monospace; }
   .top-actions { gap: 0; }
   .top-actions .icon-button, .theme-button { width: 24px; }
   .brand-ide { display: none; }
-  .top-actions .tool-divider, #file-details, #top-search, #top-settings, #workspace-status, #status-position { display: none; }
+  .top-actions .tool-divider, #file-details, #top-search, #workspace-status, #status-position { display: none; }
   .branch-button { max-width: 75px; }
   .status-group { gap: 6px; }
 }
@@ -275,4 +275,20 @@ kbd { font: 10px ui-monospace, monospace; }
 .usage-panel dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 470px) {
   #top-review, #top-layout, #top-add-agent { display: none; }
+}
+
+
+#session-meter { border-color: var(--line); background: var(--surface); }
+#session-meter:hover { border-color: var(--accent); }
+.project-file-count { color: var(--muted); font-size: 11px; }
+.settings-link { min-height: 23px; padding: 1px 5px; font-size: 11px; }
+.settings-panel { display: grid; gap: 12px; }
+.settings-panel section + section { padding-top: 10px; border-top: 1px solid var(--line); }
+.settings-panel h3 { margin-bottom: 5px; }
+.setting-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-block: 4px; }
+.setting-row select { min-width: 100px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--input); }
+.setting-row input { accent-color: var(--accent); }
+.settings-actions { display: flex; gap: 8px; }
+@media (max-width: 360px) {
+  #session-meter { padding-inline: 3px; gap: 3px; }
 }

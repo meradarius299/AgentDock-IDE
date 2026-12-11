@@ -29,7 +29,7 @@
       <button id="theme" class="tool-button theme-button" type="button" title="Change theme">
         <span class="theme-glyph" aria-hidden="true">☾</span><span id="theme-label" class="sr-only">Dark mode</span>
       </button>
-      <button id="top-settings" class="tool-button icon-button" type="button" aria-label="Model settings" title="Model settings"><span aria-hidden="true">⚙</span></button>
+      <button id="top-settings" class="tool-button icon-button" type="button" aria-label="Open settings" title="Settings"><span aria-hidden="true">⚙</span></button>
     </div>
   </header>
 
@@ -45,7 +45,7 @@
       <button id="rail-about" class="tool-button icon-button" type="button" aria-label="About AgentDock" title="About AgentDock"><span aria-hidden="true">ⓘ</span></button>
     </nav>
     <aside id="project-pane" class="pane project-pane" aria-labelledby="project-title">
-      <div class="pane-heading"><h2 id="project-title">Project</h2><span class="icon icon-folder" aria-hidden="true"></span></div>
+      <div class="pane-heading"><h2 id="project-title">Project</h2><span class="project-file-count"><strong id="file-count"></strong> files</span></div>
       <div class="project-summary">
         <span id="project-initial" class="project-mark" aria-hidden="true">AD</span>
         <div class="stack"><strong id="project-name">Opening project…</strong><small id="project-path"></small></div>
@@ -56,7 +56,7 @@
       </div>
       <nav id="files" aria-label="Tracked files"></nav>
       <footer class="pane-foot project-foot">
-        <span>Tracked files <strong id="file-count"></strong></span>
+        <button id="project-settings" class="tool-button settings-link" type="button"><span aria-hidden="true">⚙</span> Settings</button>
         <button id="today-meter" class="tool-button session-meter" type="button" aria-label="Today's usage" title="Today's usage"><span>Today</span><strong id="today-cost">$0.00</strong></button>
       </footer>
     </aside>
@@ -156,5 +156,23 @@
     <header class="pane-heading"><h2 id="dialog-title"></h2><form method="dialog"><button class="button" aria-label="Close dialog">Close</button></form></header>
     <div id="dialog-content" class="dialog-content"></div>
   </dialog>
+
+  <template id="settings-template">
+    <div class="settings-panel">
+      <section>
+        <h3>Appearance</h3>
+        <label class="setting-row" for="settings-theme"><span>Color theme</span><select id="settings-theme"><option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option></select></label>
+      </section>
+      <section>
+        <h3>Workspace</h3>
+        <label class="setting-row" for="settings-project"><span>Show project panel</span><input id="settings-project" type="checkbox"></label>
+        <label class="setting-row" for="settings-agents"><span>Show agents panel</span><input id="settings-agents" type="checkbox"></label>
+      </section>
+      <section class="settings-actions">
+        <button id="settings-models" class="button" type="button">Model settings</button>
+        <button id="settings-usage" class="button" type="button">View usage</button>
+      </section>
+    </div>
+  </template>
 </body>
 </html>
