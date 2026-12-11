@@ -2,7 +2,7 @@ export {}
 
 type FileDiff = { file: string; diff: string; added: number; removed: number }
 type Proposal = { id: string; files: FileDiff[]; manualText?: string }
-type ProposalResult = { id: string | null; files: FileDiff[] }
+type ProposalResult = { id: string | null; files: FileDiff[]; cancelled?: boolean }
 type ManualResult = Omit<FileDiff, 'file'> & { id: string | null }
 type Agent = {
   name: string
@@ -14,11 +14,13 @@ type Agent = {
   message: string
   error: boolean
   running: boolean
+  run?: string
+  stopping?: boolean
   modelRequest: number
   proposal?: Proposal
 }
 type Source = { content: string }
-type Project = { root: string; version: string; files: string[] }
+type Project = { root: string; version: string; files: string[]; branch: string }
 type FileTree = { folders: Map<string, FileTree>; files: string[] }
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -27,8 +29,17 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return element as T
 }
 
+const layout = document.querySelector<HTMLElement>('.layout')!
+const workbenchDialog = byId<HTMLDialogElement>('workspace-dialog')
+const dialogContent = byId('dialog-content')
+const topRun = byId<HTMLButtonElement>('top-run')
+const topStop = byId<HTMLButtonElement>('top-stop')
+const topReview = byId<HTMLButtonElement>('top-review')
+const statusReview = byId<HTMLButtonElement>('status-review')
+const layoutToggle = byId<HTMLButtonElement>('top-layout')
+const projectToggle = byId<HTMLButtonElement>('toggle-project')
+const agentsToggle = byId<HTMLButtonElement>('toggle-agents')
 const project = byId('project')
-const version = byId('version')
 const files = byId('files')
 const filter = byId<HTMLInputElement>('filter')
 const fileName = byId('file-name')
@@ -59,8 +70,9 @@ const addAgentForm = byId<HTMLFormElement>('add-agent-form')
 const agentName = byId<HTMLInputElement>('agent-name')
 let tracked: string[] = []
 let selected: string | undefined
-let proposal: string | null | undefined
 let original: string | undefined
+let newline = ''
+let workspaceInfo: Project | undefined
 let editorBusy = false
 let active = createAgent('Local assistant')
 const agents = [active]
@@ -123,7 +135,7 @@ function showAgents() {
     const state = document.createElement('span')
     state.className = 'agent-state'
     const count = agent.proposal?.files.length
-    state.textContent = agent.running ? 'Working' : count ? count + ' to review' : agent.error ? 'Error' : 'Ready'
+    state.textContent = agent.stopping ? 'Stopping' : agent.running ? 'Working' : count ? count + ' to review' : agent.error ? 'Error' : 'Ready'
     row.append(avatar, label, state)
     row.onclick = () => selectAgent(agent)
     return row
@@ -131,7 +143,14 @@ function showAgents() {
   const focusIndex = [...list.children].indexOf(document.activeElement as Element)
   list.replaceChildren(...rows)
   rows[focusIndex]?.focus()
-  byId('pending-count').textContent = String(agents.filter(agent => agent.proposal).length)
+  const pending = agents.filter(agent => agent.proposal).length
+  const working = agents.filter(agent => agent.running).length
+  byId('pending-count').textContent = String(pending)
+  byId('top-pending').textContent = String(pending)
+  statusReview.textContent = pending + ' to accept'
+  statusReview.disabled = pending === 0
+  topReview.disabled = pending === 0
+  byId('running-count').textContent = working ? working + ' running' : 'Local workspace'
 }
 
 function showScope() {
@@ -230,6 +249,8 @@ function controls() {
   propose.disabled = editorBusy || active.running || !!active.proposal || !scopeOf(active).length
   apply.disabled = editorBusy || !active.proposal || active.running
   discard.disabled = editorBusy || !active.proposal || active.running
+  topRun.disabled = propose.disabled || !active.model.trim() || !active.task.trim()
+  topStop.disabled = !active.run || !!active.stopping
   provider.disabled = active.running
   model.disabled = active.running
   refresh.disabled = active.running
@@ -318,13 +339,11 @@ function fileRow(file: string, shortName: boolean) {
     if (editor.value !== original && selected && !confirm('Discard the unsaved editor text?')) return
     const result = await request<Source>('source?file=' + encodeURIComponent(file))
     selected = file
-    editor.value = result.content
-    original = editor.value
+    loadEditor(result.content)
     editor.hidden = false
     editorEmpty.hidden = true
     fileName.textContent = file
     fileName.title = file
-    byId('status-file').textContent = file
     for (const row of files.querySelectorAll('button')) {
       row.setAttribute('aria-current', String(row === button))
     }
@@ -395,7 +414,13 @@ function showFiles() {
 }
 
 filter.oninput = showFiles
-editor.oninput = controls
+editor.oninput = () => {
+  controls()
+  showCursor()
+}
+editor.addEventListener('select', showCursor)
+editor.addEventListener('pointerup', showCursor)
+editor.addEventListener('keyup', showCursor)
 filePicker.onchange = controls
 assignFile.onclick = () => {
   const file = filePicker.value
@@ -435,6 +460,7 @@ addAgentForm.onsubmit = event => {
 model.oninput = () => {
   active.model = model.value
   showAgents()
+  controls()
 }
 provider.onchange = () => {
   active.provider = provider.value
@@ -444,8 +470,9 @@ provider.onchange = () => {
   model.value = ''
   showModelOptions(active)
   showAgents()
+  controls()
 }
-task.oninput = () => { active.task = task.value }
+task.oninput = () => { active.task = task.value; controls() }
 task.onkeydown = event => {
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !propose.disabled) {
     event.preventDefault()
@@ -465,6 +492,7 @@ refresh.onclick = async () => {
       showModelOptions(agent)
     }
     showAgents()
+    if (agent === active) controls()
     message(agent, result.models.length ? 'Models loaded.' : 'No models found on the local server.')
   } catch (error) {
     if (attempt === agent.modelRequest) message(agent, errorText(error), true)
@@ -482,6 +510,8 @@ taskForm.onsubmit = async event => {
   agent.task = task.value
   agent.files = [...scope]
   agent.running = true
+  const run = crypto.randomUUID()
+  agent.run = run
   agent.modelRequest += 1
   message(agent, 'Waiting for the local model…')
   showScope()
@@ -489,15 +519,18 @@ taskForm.onsubmit = async event => {
   controls()
   try {
     const result = await request<ProposalResult>('agent-proposal', {
-      files: scope, provider: agent.provider, model: agent.model, task: agent.task,
+      run, files: scope, provider: agent.provider, model: agent.model, task: agent.task,
     })
     if (result.id) agent.proposal = { id: result.id, files: result.files }
-    message(agent, agent.proposal ? 'Review the diff before accepting.' : 'The model returned no changes.')
+    message(agent, result.cancelled ? 'Agent run stopped.' :
+      agent.proposal ? 'Review the diff before accepting.' : 'The model returned no changes.')
     if (agent === active && agent.proposal) selectView(true)
   } catch (error) {
     message(agent, errorText(error), true)
   } finally {
     agent.running = false
+    agent.run = undefined
+    agent.stopping = false
     if (agent === active) {
       showScope()
       showPatch()
@@ -512,7 +545,8 @@ reviewEdit.onclick = () => {
   if (!file) return
   const replacement = editor.value
   void editorOperation(agent, async () => {
-    const result = await request<ManualResult>('propose', { file, replacement })
+    const content = newline === 'CRLF' ? replacement.replace(/\n/g, '\r\n') : replacement
+    const result = await request<ManualResult>('propose', { file, replacement: content })
     if (result.id) {
       agent.proposal = { id: result.id, files: [{ ...result, file }], manualText: replacement }
     }
@@ -549,8 +583,7 @@ apply.onclick = () => {
     if (applied) {
       const draft = editor.value
       const keepDraft = draft !== original && draft !== proposal.manualText
-      editor.value = applied.content
-      original = editor.value
+      loadEditor(applied.content)
       if (keepDraft) editor.value = draft
     }
     agent.proposal = undefined
@@ -562,11 +595,168 @@ apply.onclick = () => {
   })
 }
 
+function togglePanel(panel: 'project' | 'agents', open: boolean) {
+  layout.dataset[panel] = open ? 'open' : 'closed'
+  const button = panel === 'project' ? projectToggle : agentsToggle
+  button.setAttribute('aria-pressed', String(open))
+  layoutToggle.setAttribute('aria-pressed', String(
+    layout.dataset.project === 'closed' && layout.dataset.agents === 'closed',
+  ))
+}
+
+function focusProjectSearch() {
+  togglePanel('project', true)
+  filter.focus()
+  filter.select()
+}
+
+function focusAgentControl(control: HTMLElement) {
+  togglePanel('agents', true)
+  control.focus()
+  control.scrollIntoView({ block: 'nearest' })
+}
+
+function openPendingReview() {
+  const agent = active.proposal ? active : agents.find(item => item.proposal)
+  if (agent) selectAgent(agent)
+  selectView(true)
+}
+
+function openDialog(title: string, content: string | HTMLElement) {
+  byId('dialog-title').textContent = title
+  dialogContent.replaceChildren(content)
+  if (!workbenchDialog.open) workbenchDialog.showModal()
+}
+
+async function gitDialog(title: string) {
+  const output = document.createElement('pre')
+  output.className = 'dialog-git'
+  output.textContent = 'Reading repository status…'
+  openDialog(title, output)
+  try {
+    const result = await request<{ output: string }>('git-status')
+    output.textContent = result.output || 'No working tree changes.'
+  } catch (error) {
+    output.textContent = errorText(error)
+  }
+}
+
+function showActivity() {
+  const log = document.createElement('div')
+  for (const agent of agents) {
+    const row = document.createElement('div')
+    const name = document.createElement('strong')
+    name.textContent = agent.name
+    row.append(name, ' · ' + (agent.message || 'Ready'))
+    log.append(row)
+  }
+  openDialog('Agent activity', log)
+}
+
+function showCursor() {
+  if (!selected) return
+  const leading = editor.value.slice(0, editor.selectionStart)
+  const lines = leading.split('\n')
+  byId('status-position').textContent = 'Ln ' + lines.length + ', Col ' + (lines[lines.length - 1].length + 1)
+}
+
+function loadEditor(content: string) {
+  editor.value = content
+  original = editor.value
+  const endings = content.match(/\r\n|\r|\n/g) ?? []
+  const kinds = new Set(endings)
+  newline = kinds.size > 1 ? 'Mixed' : endings[0] === '\r\n' ? 'CRLF' : endings[0] === '\r' ? 'CR' : 'LF'
+  const extension = selected?.split('.').at(-1)?.toLowerCase() ?? ''
+  const languageByExtension: Record<string, string> = {
+    js: 'JavaScript', jsx: 'JavaScript', ts: 'TypeScript', tsx: 'TypeScript',
+    rs: 'Rust', cpp: 'C++', cc: 'C++', hpp: 'C++', c: 'C', h: 'C',
+    py: 'Python', html: 'HTML', css: 'CSS', json: 'JSON', md: 'Markdown',
+    toml: 'TOML', yml: 'YAML', yaml: 'YAML', java: 'Java', go: 'Go',
+  }
+  byId('status-file').textContent = selected ?? 'No file selected'
+  byId('status-eol').textContent = newline
+  const language = languageByExtension[extension] ?? 'Plain text'
+  byId('status-language').textContent = language
+  byId('top-language').textContent = language
+  byId<HTMLButtonElement>('file-details').disabled = false
+  for (const id of ['status-encoding', 'status-eol', 'status-language', 'status-position']) {
+    byId(id).hidden = false
+  }
+  showCursor()
+}
+
+projectToggle.onclick = () => togglePanel('project', layout.dataset.project === 'closed')
+agentsToggle.onclick = () => togglePanel('agents', layout.dataset.agents === 'closed')
+layoutToggle.onclick = () => {
+  const open = layoutToggle.getAttribute('aria-pressed') === 'true'
+  togglePanel('project', open)
+  togglePanel('agents', open)
+}
+byId('top-search').onclick = focusProjectSearch
+byId('rail-search').onclick = focusProjectSearch
+byId('rail-editor').onclick = () => selectView(false)
+byId('rail-changes').onclick = openPendingReview
+topReview.onclick = openPendingReview
+statusReview.onclick = openPendingReview
+byId('rail-activity').onclick = showActivity
+byId('rail-model').onclick = () => focusAgentControl(provider)
+byId('top-settings').onclick = () => focusAgentControl(provider)
+byId('rail-scope').onclick = () => focusAgentControl(filePicker)
+byId('top-add-agent').onclick = () => {
+  focusAgentControl(addAgent)
+  if (addAgentForm.hidden) addAgent.click()
+  else agentName.focus()
+}
+byId('file-details').onclick = () => {
+  if (!selected) return
+  const details = [selected, byId('status-language').textContent, 'UTF-8 · ' + newline]
+  openDialog('File details', details.join('\n'))
+}
+byId('branch').onclick = () => void gitDialog('Git status')
+byId('rail-git').onclick = () => void gitDialog('Source control')
+byId('rail-output').onclick = () => void gitDialog('Git output')
+byId('rail-about').onclick = () => openDialog(
+  'About AgentDock',
+  'AgentDock IDE ' + (workspaceInfo?.version ?? '') + '\n' +
+    (workspaceInfo?.root ?? '') + '\nMIT License',
+)
+topRun.onclick = () => taskForm.requestSubmit()
+topStop.onclick = async () => {
+  const agent = active
+  const run = agent.run
+  if (!run || agent.stopping) return
+  agent.stopping = true
+  controls()
+  showAgents()
+  try {
+    let result = await request<{ stopped: boolean }>('cancel-run', { run })
+    if (!result.stopped && agent.run === run) {
+      await new Promise(resolve => setTimeout(resolve, 120))
+      if (agent.run === run) result = await request<{ stopped: boolean }>('cancel-run', { run })
+    }
+    if (!result.stopped && agent.run === run) message(agent, 'Could not stop the run. Try again.', true)
+  } catch (error) {
+    message(agent, errorText(error), true)
+  } finally {
+    if (agent.run === run) agent.stopping = false
+    controls()
+    showAgents()
+  }
+}
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' && !workbenchDialog.open) {
+    event.preventDefault()
+    focusProjectSearch()
+  }
+})
+
 selectAgent(active)
 
 try {
   const info = await request<Project>('project')
   tracked = info.files
+  workspaceInfo = info
+  byId('branch-name').textContent = info.branch
   project.textContent = info.root.split(/[\\/]/).at(-1) ?? info.root
   project.title = info.root
   byId('project-name').textContent = project.textContent
@@ -575,7 +765,6 @@ try {
   path.title = info.root
   byId('project-initial').textContent = project.textContent.slice(0, 2).toUpperCase()
   byId('file-count').textContent = String(tracked.length)
-  version.textContent = 'v' + info.version
   showFiles()
   showScope()
   controls()

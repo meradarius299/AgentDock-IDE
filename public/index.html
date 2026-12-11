@@ -14,16 +14,36 @@
       <span class="icon icon-folder" aria-hidden="true"></span>
       <span id="project">Opening project…</span>
     </div>
-    <div class="top-actions">
-      <span id="version"></span>
-      <button id="theme" class="button theme-button" type="button">
-        <span class="theme-glyph" aria-hidden="true">☾</span><span id="theme-label">Dark mode</span>
+    <button id="branch" class="tool-button branch-button" type="button" aria-label="Git status" title="Git status"><span aria-hidden="true">⑂</span><span id="branch-name">Git</span></button>
+    <div class="top-actions" role="toolbar" aria-label="Workspace commands">
+      <button id="top-review" class="tool-button review-tool" type="button" aria-label="Review pending proposals" title="Review pending proposals"><span aria-hidden="true">⇄</span><span id="top-pending" class="count">0</span></button>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button id="file-details" class="tool-button file-details" type="button" aria-label="File details" title="File details" disabled><span aria-hidden="true">⌘</span><span id="top-language">File</span></button>
+      <button id="top-run" class="tool-button icon-button run-tool" type="button" aria-label="Run selected agent" title="Run selected agent" disabled><span class="icon icon-play" aria-hidden="true"></span></button>
+      <button id="top-stop" class="tool-button icon-button" type="button" aria-label="Stop selected agent" title="Stop selected agent" disabled><span class="icon icon-stop" aria-hidden="true"></span></button>
+      <button id="top-layout" class="tool-button icon-button" type="button" aria-label="Focus workspace" aria-pressed="false" title="Focus workspace"><span aria-hidden="true">▣</span></button>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button id="top-add-agent" class="tool-button icon-button" type="button" aria-label="New agent" title="New agent"><span aria-hidden="true">＋</span></button>
+      <button id="top-search" class="tool-button icon-button" type="button" aria-label="Find file" title="Find file (Ctrl+P)"><span class="icon icon-search" aria-hidden="true"></span></button>
+      <button id="theme" class="tool-button theme-button" type="button" title="Change theme">
+        <span class="theme-glyph" aria-hidden="true">☾</span><span id="theme-label" class="sr-only">Dark mode</span>
       </button>
+      <button id="top-settings" class="tool-button icon-button" type="button" aria-label="Model settings" title="Model settings"><span aria-hidden="true">⚙</span></button>
     </div>
   </header>
 
   <main class="layout">
-    <aside class="pane project-pane" aria-labelledby="project-title">
+    <nav class="tool-rail left-rail" aria-label="Project tools">
+      <button id="toggle-project" class="tool-button icon-button" type="button" aria-label="Toggle project panel" aria-controls="project-pane" aria-pressed="true" title="Project panel"><span class="icon icon-folder" aria-hidden="true"></span></button>
+      <button id="rail-editor" class="tool-button icon-button" type="button" aria-label="Open editor" title="Open editor"><span class="icon icon-file" aria-hidden="true"></span></button>
+      <button id="rail-git" class="tool-button icon-button" type="button" aria-label="Source control" title="Source control"><span aria-hidden="true">⑂</span></button>
+      <button id="rail-search" class="tool-button icon-button" type="button" aria-label="Search project files" title="Search project files"><span class="icon icon-search" aria-hidden="true"></span></button>
+      <button id="rail-changes" class="tool-button icon-button" type="button" aria-label="Open change review" title="Open change review"><span aria-hidden="true">±</span></button>
+      <div class="rail-spacer"></div>
+      <button id="rail-output" class="tool-button icon-button" type="button" aria-label="Git output" title="Git output"><span aria-hidden="true">›_</span></button>
+      <button id="rail-about" class="tool-button icon-button" type="button" aria-label="About AgentDock" title="About AgentDock"><span aria-hidden="true">ⓘ</span></button>
+    </nav>
+    <aside id="project-pane" class="pane project-pane" aria-labelledby="project-title">
       <div class="pane-heading"><h2 id="project-title">Project</h2><span class="icon icon-folder" aria-hidden="true"></span></div>
       <div class="project-summary">
         <span id="project-initial" class="project-mark" aria-hidden="true">AD</span>
@@ -82,7 +102,7 @@
       </div>
     </section>
 
-    <aside class="pane agent" aria-labelledby="agents-title">
+    <aside id="agents-pane" class="pane agent" aria-labelledby="agents-title">
       <div class="pane-heading"><h2 id="agents-title">Agents</h2><span class="local-label"><span></span>Local</span></div>
       <div class="agent-content">
         <div class="agent-list-heading">
@@ -115,8 +135,22 @@
       </div>
       <footer class="pane-foot"><span>Changes to review</span><strong id="pending-count">0</strong></footer>
     </aside>
+    <nav class="tool-rail right-rail" aria-label="Agent tools">
+      <button id="toggle-agents" class="tool-button icon-button" type="button" aria-label="Toggle agents panel" aria-controls="agents-pane" aria-pressed="true" title="Agents panel"><span class="icon icon-panel" aria-hidden="true"></span></button>
+      <button id="rail-activity" class="tool-button icon-button" type="button" aria-label="Agent activity" title="Agent activity"><span class="icon icon-bell" aria-hidden="true"></span></button>
+      <button id="rail-scope" class="tool-button icon-button" type="button" aria-label="Assign files" title="Assign files"><span aria-hidden="true">⋮≡</span></button>
+      <button id="rail-model" class="tool-button icon-button" type="button" aria-label="Configure model" title="Configure model"><span aria-hidden="true">≡</span></button>
+    </nav>
   </main>
 
-  <footer class="status-bar"><span><span class="status-dot"></span> Local workspace</span><span id="status-file">No file selected</span></footer>
+  <footer class="status-bar">
+    <div class="status-group"><button id="status-review" class="tool-button status-review" type="button">0 to accept</button><span id="workspace-status"><span class="status-dot"></span><span id="running-count">Local workspace</span></span></div>
+    <div class="status-group status-details"><span id="status-file">No file selected</span><span id="status-position" hidden></span><span id="status-encoding" hidden>UTF-8</span><span id="status-eol" hidden></span><span id="status-language" hidden></span></div>
+  </footer>
+
+  <dialog id="workspace-dialog" class="workspace-dialog" aria-labelledby="dialog-title">
+    <header class="pane-heading"><h2 id="dialog-title"></h2><form method="dialog"><button class="button" aria-label="Close dialog">Close</button></form></header>
+    <div id="dialog-content" class="dialog-content"></div>
+  </dialog>
 </body>
 </html>

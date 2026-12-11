@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add workspace commands, sidebars, agent cancellation, Git status, and file metadata in the status bar.
+
 - Run multiple local agents in parallel, review their file changes separately, and accept or discard each proposal.
 
 - Build the interface from TypeScript and run the local backend in Rust.

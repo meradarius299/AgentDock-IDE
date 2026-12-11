@@ -41,6 +41,38 @@ impl Project {
         Ok(Self { root })
     }
 
+    pub async fn branch(&self) -> Result<String> {
+        let output = Command::new("git")
+            .current_dir(&self.root)
+            .args(["branch", "--show-current"])
+            .output()
+            .await
+            .map_err(Problem::internal)?;
+        if !output.status.success() {
+            return Err(Problem::internal(String::from_utf8_lossy(&output.stderr)));
+        }
+        let name = String::from_utf8_lossy(&output.stdout);
+        let name = name.trim_end_matches(['\r', '\n']);
+        Ok(if name.is_empty() {
+            "Detached HEAD".into()
+        } else {
+            name.into()
+        })
+    }
+
+    pub async fn git_status(&self) -> Result<String> {
+        let output = Command::new("git")
+            .current_dir(&self.root)
+            .args(["-c", "color.status=false", "status", "--short", "--branch"])
+            .output()
+            .await
+            .map_err(Problem::internal)?;
+        if !output.status.success() {
+            return Err(Problem::internal(String::from_utf8_lossy(&output.stderr)));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into())
+    }
+
     pub async fn tracked(&self) -> Result<Vec<String>> {
         let output = Command::new("git")
             .current_dir(&self.root)

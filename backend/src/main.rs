@@ -19,7 +19,7 @@ use std::{
     path::PathBuf,
     sync::Arc,
 };
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, Mutex};
 use uuid::Uuid;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -31,6 +31,7 @@ struct App {
     project: Arc<Project>,
     changes: Arc<Mutex<Changes>>,
     client: reqwest::Client,
+    runs: Arc<Mutex<HashMap<String, Option<oneshot::Sender<()>>>>>,
 }
 
 #[derive(Debug)]
@@ -79,6 +80,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         origin,
         project: Arc::new(project),
         changes: Arc::new(Mutex::new(Changes::default())),
+        runs: Arc::new(Mutex::new(HashMap::new())),
         client: reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -99,10 +101,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/project", get(info))
         .route("/api/source", get(source))
+        .route("/api/git-status", get(git_status))
         .route("/api/models", get(models))
         .route("/api/propose", post(propose))
         .route("/api/apply", post(apply))
         .route("/api/agent-proposal", post(agent_proposal))
+        .route("/api/cancel-run", post(cancel_run))
         .route("/api/apply-agent", post(apply_agent))
         .route("/api/discard-proposal", post(discard_proposal))
         .fallback(|| async { Problem::missing("Page not found.") })
@@ -154,7 +158,12 @@ async fn info(State(app): State<App>) -> Result<Json<Value>> {
         "root": app.project.root,
         "version": VERSION,
         "files": app.project.tracked().await?,
+        "branch": app.project.branch().await?,
     })))
+}
+
+async fn git_status(State(app): State<App>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "output": app.project.git_status().await? })))
 }
 
 #[derive(Deserialize)]
@@ -229,6 +238,7 @@ async fn propose(State(app): State<App>, Json(input): Json<ProposalInput>) -> Re
 
 #[derive(Deserialize)]
 struct AgentInput {
+    run: Option<String>,
     files: Vec<String>,
     provider: providers::Provider,
     model: String,
@@ -239,6 +249,52 @@ async fn agent_proposal(
     State(app): State<App>,
     Json(input): Json<AgentInput>,
 ) -> Result<Json<Value>> {
+    let Some(run) = input.run.clone() else {
+        return build_agent_proposal(&app, input).await;
+    };
+    if run.is_empty() || run.len() > 80 {
+        return Err(Problem::bad("Invalid agent run."));
+    }
+    let (sender, receiver) = oneshot::channel();
+    {
+        let mut runs = app.runs.lock().await;
+        if runs.contains_key(&run) {
+            return Err(Problem(
+                StatusCode::CONFLICT,
+                "That agent run is already active.",
+            ));
+        }
+        runs.insert(run.clone(), Some(sender));
+    }
+    let job = tokio::spawn(async move {
+        let result = tokio::select! {
+            biased;
+            _ = receiver => Ok(Json(json!({ "id": null, "files": [], "cancelled": true }))),
+            result = build_agent_proposal(&app, input) => result,
+        };
+        app.runs.lock().await.remove(&run);
+        result
+    });
+    job.await.map_err(Problem::internal)?
+}
+
+#[derive(Deserialize)]
+struct CancelInput {
+    run: String,
+}
+
+async fn cancel_run(State(app): State<App>, Json(input): Json<CancelInput>) -> Result<Json<Value>> {
+    let stopped = app
+        .runs
+        .lock()
+        .await
+        .get_mut(&input.run)
+        .and_then(Option::take)
+        .is_some_and(|sender| sender.send(()).is_ok());
+    Ok(Json(json!({ "stopped": stopped })))
+}
+
+async fn build_agent_proposal(app: &App, input: AgentInput) -> Result<Json<Value>> {
     if input.files.is_empty()
         || input.files.len() > 12
         || input.files.iter().collect::<HashSet<_>>().len() != input.files.len()

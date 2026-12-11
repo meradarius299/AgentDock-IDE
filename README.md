@@ -16,6 +16,13 @@ The recording uses the AgentDock interface and a simulated Ollama server so the 
 
 Agents work from snapshots of their assigned files. Accepting a proposal writes the changed files into the working tree. If another agent or editor already changed one of those files, AgentDock rejects the proposal so you can generate it again.
 
+## Workspace controls
+
+- Use the top bar to see the Git branch, inspect the active file, review waiting proposals, and run or stop the selected agent.
+- Use the left rail to open the project, editor, Git status, or file search. Press **Ctrl+P** or **Cmd+P** to jump to file search.
+- Use the right rail to show or hide agents, check their activity, assign files, and open model settings.
+- The status bar shows pending proposals, running agents, cursor position, file encoding, line endings, and language.
+
 ## Run locally
 
 To build and run AgentDock, install Git, Node.js 22+, stable Rust with Cargo, and a C++23 compiler. For model-assisted edits, start Ollama on port 11434 or LM Studio's local server on port 1234.
@@ -29,7 +36,7 @@ Open [AgentDock](http://127.0.0.1:4173). For Ollama, download a coding model fir
 
 The server binds to loopback. Set `AGENTDOCK_PORT` to change the interface port. Use **Review edit** to preview a manual edit without a model server.
 
-## Architecture
+## Languages and architecture
 
 | Language | Role |
 | --- | --- |
