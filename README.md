@@ -4,7 +4,7 @@
 
 AgentDock opens a Git repository as a workspace for **Ollama and LM Studio**. Give each agent a task and a set of files, let several agents work in parallel, and accept or discard each proposal after reviewing its diff.
 
-[Walkthrough](#walkthrough) · [Quick start](#quick-start) · [Highlights](#highlights) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Languages](#languages-and-architecture)
+**[Download v0.3.1 for Windows and Linux](https://github.com/meradarius299/AgentDock-IDE/releases/tag/v0.3.1)** · [Walkthrough](#walkthrough) · [Quick start](#quick-start) · [Highlights](#highlights) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Languages](#languages-and-architecture)
 
 ## Walkthrough
 
