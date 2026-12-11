@@ -41,12 +41,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ inputs.package_target == 'v0.3.1' && '0' || '1' }}
-      - name: Select v0.3.1 sources and backport launcher support
+      - name: Select v0.3.1 sources and backport release support
         if: inputs.package_target == 'v0.3.1'
         shell: bash
         run: |
-          git restore --source=v0.3.1 --worktree -- backend core public src tests package.json package-lock.json tsconfig.json LICENSE
-          git restore --source=v0.3.2 --worktree -- backend/build.rs backend/src/main.rs tests/test_agentdock.py
+          git restore --source=v0.3.1 --worktree -- backend/src/project.rs backend/src/providers.rs backend/src/verification.rs core package.json package-lock.json tsconfig.json LICENSE
+          node - <<'JS'
+          const fs = require('node:fs');
+          for (const file of ['backend/Cargo.toml', 'backend/Cargo.lock']) {
+            const contents = fs.readFileSync(file, 'utf8');
+            const rootPackage = /^(name = "agentdock"\r?\nversion = ")[\d.]+("\r?)$/m;
+            if (!rootPackage.test(contents)) throw new Error('Missing AgentDock version in ' + file);
+            fs.writeFileSync(file, contents.replace(rootPackage, (_, prefix, suffix) => prefix + '0.3.1' + suffix));
+          }
+          JS
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -63,7 +71,7 @@ jobs:
           npm run build:ui
           if [[ "$RUNNER_OS" == Linux ]]; then export CXX=g++-12; fi
           cargo +stable build --locked --release --manifest-path backend/Cargo.toml
-      - name: Build and verify Windows installer
+      - name: Build and verify Windows installers
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -79,12 +87,28 @@ jobs:
           $version = & $env:AGENTDOCK_TEST_BINARY --version
           if ($version -ne "AgentDock IDE $env:AGENTDOCK_VERSION") { throw "Unexpected installed version: $version" }
           python tests/test_agentdock.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $wix = Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14\bin'
+          $object = Join-Path $env:RUNNER_TEMP 'agentdock.wixobj'
+          $msi = Join-Path $dist 'AgentDock-windows-x64.msi'
+          & (Join-Path $wix 'candle.exe') -nologo -arch x64 "-dAppVersion=$env:AGENTDOCK_VERSION" "-dSourceRoot=$PWD" -out $object 'packaging\agentdock.wxs'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $wix 'light.exe') -nologo -spdb -out $msi $object
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $log = Join-Path $env:RUNNER_TEMP 'agentdock-msi.log'
+          $setup = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { Get-Content $log | Select-Object -Last 80; exit $setup.ExitCode }
+          $env:AGENTDOCK_TEST_BINARY = Join-Path $env:ProgramFiles 'AgentDock IDE\agentdock.exe'
+          $version = & $env:AGENTDOCK_TEST_BINARY --version
+          if ($version -ne "AgentDock IDE $env:AGENTDOCK_VERSION") { throw "Unexpected version installed by MSI: $version" }
+          python tests/test_agentdock.py
       - name: Build and verify Linux packages
         if: runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends desktop-file-utils
+          sudo apt-get install -y --no-install-recommends desktop-file-utils rpm rpm2cpio cpio
           tool="$RUNNER_TEMP/appimagetool.AppImage"
           curl --fail --silent --show-error --location --retry 3 \
             --output "$tool" https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage
@@ -96,10 +120,22 @@ jobs:
           test "$("$binary" --version)" = "AgentDock IDE $AGENTDOCK_VERSION"
           AGENTDOCK_TEST_BINARY="$binary" python3 tests/test_agentdock.py
           test "$(dist/AgentDock-linux-x86_64.AppImage --appimage-extract-and-run --version)" = "AgentDock IDE $AGENTDOCK_VERSION"
+          rpm="$GITHUB_WORKSPACE/dist/agentdock-$AGENTDOCK_VERSION-1.x86_64.rpm"
+          mkdir "$RUNNER_TEMP/rpm"
+          (cd "$RUNNER_TEMP/rpm" && rpm2cpio "$rpm" | cpio -id --quiet)
+          binary="$RUNNER_TEMP/rpm/usr/bin/agentdock"
+          test "$("$binary" --version)" = "AgentDock IDE $AGENTDOCK_VERSION"
+          AGENTDOCK_TEST_BINARY="$binary" python3 tests/test_agentdock.py
       - uses: actions/upload-artifact@v4
         with:
-          name: agentdock-${{ matrix.platform }}
+          name: agentdock-packages-${{ matrix.platform }}
           path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: agentdock-update-verifier
+          path: backend/target/release/agentdock
           if-no-files-found: error
 
   publish:
@@ -109,6 +145,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -117,43 +155,81 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: agentdock-*
+          pattern: agentdock-packages-*
           path: dist
           merge-multiple: true
-      - name: Publish installers and checksums
+      - uses: actions/download-artifact@v4
+        with:
+          name: agentdock-update-verifier
+          path: verifier
+      - name: Prepare release files
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
           if [[ "$PACKAGE_TARGET" == v0.3.1 ]]; then version=${PACKAGE_TARGET#v}; fi
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          tag="v$version"
-          assets=(AgentDock-windows-x64-setup.exe AgentDock-linux-x86_64.AppImage agentdock-linux-amd64.deb)
+          echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
+          if [[ "$PACKAGE_TARGET" == v0.3.1 ]]; then
+            mv dist/AgentDock-windows-x64.msi "dist/AgentDock_${version}_x64_en-US.msi"
+            rm -- dist/AgentDock-windows-x64-setup.exe dist/AgentDock-linux-x86_64.AppImage dist/agentdock-linux-amd64.deb
+            gh release download "v$version" --dir dist --pattern 'AgentDock_0.3.1_x64-setup.exe' \
+              --pattern 'AgentDock_0.3.1_amd64.AppImage' --pattern 'agentdock_0.3.1_amd64.deb'
+            (
+              cd dist
+              sha256sum --check <<'EOF'
+          16ddc58251e0587ef993dae56ae164f6b8d76e829aea32f8096af90ea050c44d  AgentDock_0.3.1_x64-setup.exe
+          7d6d8493b3fa30053a4d9b357e4f541812dd2a0ad0bd3968335b6ebd9f89f37c  AgentDock_0.3.1_amd64.AppImage
+          b93273bdfb35a0fa9f0c64d507417fcac12e5084f1a9ff1185defe928c914b93  agentdock_0.3.1_amd64.deb
+          EOF
+            )
+          fi
+          python3 packaging/manifest.py "$version"
+      - name: Sign release assets and update manifest
+        id: attest
+        uses: actions/attest@v3
+        with:
+          subject-path: dist/*
+          predicate-type: https://github.com/meradarius299/AgentDock-IDE/release-assets/v1
+          predicate: '{"release":"${{ env.RELEASE_TAG }}"}'
+      - name: Verify and publish release assets
+        shell: bash
+        env:
+          RELEASE_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          chmod +x verifier/agentdock
+          for asset in dist/*.exe dist/*.msi dist/*.AppImage dist/*.deb dist/*.rpm dist/latest.json; do
+            cp -- "$RELEASE_BUNDLE" "$asset.sig"
+            verifier/agentdock --verify-update-asset "$asset"
+          done
+          tampered="$RUNNER_TEMP/altered-manifest.json"
+          cp dist/latest.json "$tampered"
+          cp dist/latest.json.sig "$tampered.sig"
+          printf ' ' >> "$tampered"
+          if verifier/agentdock --verify-update-asset "$tampered"; then
+            echo 'The updater accepted an altered manifest.' >&2
+            exit 1
+          fi
           notes="$RUNNER_TEMP/release-notes.md"
           if [[ "$PACKAGE_TARGET" == v0.3.1 ]]; then
-            names=("AgentDock_${version}_x64-setup.exe" "AgentDock_${version}_amd64.AppImage" "agentdock_${version}_amd64.deb")
-            for i in "${!assets[@]}"; do mv -- "dist/${assets[$i]}" "dist/${names[$i]}"; done
-            assets=("${names[@]}")
-            gh release view "$tag" --json body --jq .body > "$notes"
-            printf '\n\n## Downloads\n\n' >> "$notes"
+            gh release view "$RELEASE_TAG" --json body --jq .body > "$notes"
           else
             : > "$notes"
           fi
-          (
-            cd dist
-            sha256sum "${assets[@]}" > SHA256SUMS.txt
-          )
-          {
-            printf -- '- **Windows x64** · Run `%s`, then open AgentDock IDE from Start. The installer is unsigned.\n' "${assets[0]}"
-            printf -- '- **Linux x64** · Run `chmod +x %s` and then `./%s`, or install the Debian package with `sudo apt install ./%s`.\n' "${assets[1]}" "${assets[1]}" "${assets[2]}"
-            printf -- '- **Checksums** · See `SHA256SUMS.txt` under Assets.\n\n'
-            printf 'AgentDock opens its local workspace in your browser. Keep its terminal open while you work. Git is required for projects.\n'
-          } >> "$notes"
+          cat >> "$notes" <<'EOF'
+
+          ## Additional installers and signed updates
+
+          - **Windows x64** · The MSI is an alternative system-wide installer. Open AgentDock IDE from Start after installation.
+          - **Linux x64** · Install the RPM on Fedora or compatible distributions with `sudo dnf install ./agentdock-*-1.x86_64.rpm`.
+          - **Verification** · The `.sig` files are Sigstore attestations for the release assets. `latest.json` and `latest.json.sig` are the signed update manifest. The Windows installers have detached signatures and are unsigned by Windows Authenticode.
+          - **Updates** · In installer builds with update support, open **Settings → About** to enable automatic checks and download a verified installer when a newer signed release is available.
+          EOF
           if [[ "$PACKAGE_TARGET" == v0.3.1 ]]; then
-            printf '\nThese installers build the v0.3.1 sources with the browser launcher and Windows compiler setup from v0.3.2.\n' >> "$notes"
-            gh release upload "$tag" "${assets[@]/#/dist/}" dist/SHA256SUMS.txt
-            gh release edit "$tag" --notes-file "$notes"
+            printf '\nThe MSI and RPM include the update checker backported to v0.3.1. The original EXE, AppImage, and DEB are also included in the signatures.\n' >> "$notes"
+            gh release upload "$RELEASE_TAG" dist/*.msi dist/*.rpm dist/*.sig dist/latest.json
+            gh release upload "$RELEASE_TAG" --clobber dist/SHA256SUMS.txt
+            gh release edit "$RELEASE_TAG" --notes-file "$notes"
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --latest \
-              --title "AgentDock IDE $tag" --notes-file "$notes" \
-              "${assets[@]/#/dist/}" dist/SHA256SUMS.txt
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --latest \
+              --title "AgentDock IDE $RELEASE_TAG" --notes-file "$notes" dist/*
           fi

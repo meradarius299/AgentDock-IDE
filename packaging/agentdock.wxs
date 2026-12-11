@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="AgentDock IDE" Language="1033" Version="$(var.AppVersion)"
+           Manufacturer="meradarius299" UpgradeCode="F4F51274-72DA-4A92-A93D-FD5000E0CC82">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of AgentDock IDE is already installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="AgentDock IDE">
+          <Component Id="AppFiles" Guid="1424CD35-3109-43AB-96A7-204D39C41743" Win64="yes">
+            <File Id="AgentDockExecutable" Source="$(var.SourceRoot)\backend\target\release\agentdock.exe" KeyPath="yes"/>
+            <File Id="LicenseFile" Source="$(var.SourceRoot)\LICENSE"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AgentDockMenu" Name="AgentDock IDE">
+          <Component Id="StartMenuShortcut" Guid="649C120C-6FE6-4EF9-98CE-2BDE0430CA95" Win64="yes">
+            <Shortcut Id="RunAgentDock" Name="AgentDock IDE" Description="Open the local workspace"
+                      Target="[#AgentDockExecutable]" Arguments="--open" WorkingDirectory="INSTALLFOLDER" Icon="AgentDockIcon"/>
+            <RemoveFolder Id="RemoveAgentDockMenu" On="uninstall"/>
+            <RegistryValue Root="HKLM" Key="Software\AgentDock IDE" Name="MsiShortcut" Type="integer" Value="1" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Icon Id="AgentDockIcon" SourceFile="$(var.SourceRoot)\packaging\agentdock.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="AgentDockIcon"/>
+    <Feature Id="Application" Title="AgentDock IDE" Level="1">
+      <ComponentRef Id="AppFiles"/>
+      <ComponentRef Id="StartMenuShortcut"/>
+    </Feature>
+  </Product>
+</Wix>

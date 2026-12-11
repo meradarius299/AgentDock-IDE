@@ -47,3 +47,8 @@ runtime_size=$("$appimagetool" --appimage-offset)
 head -c "$runtime_size" "$appimagetool" > "$work/runtime"
 ARCH=x86_64 "$appimagetool" --appimage-extract-and-run --no-appstream \
   --runtime-file "$work/runtime" "$appdir" "$dist/AgentDock-linux-x86_64.AppImage"
+
+rpmbuild -bb --define "_topdir $work/rpmbuild" --define "project_dir $repo" \
+  --define "agentdock_version $version" "$repo/packaging/agentdock.spec"
+install -m644 "$work/rpmbuild/RPMS/x86_64/agentdock-$version-1.x86_64.rpm" \
+  "$dist/agentdock-$version-1.x86_64.rpm"

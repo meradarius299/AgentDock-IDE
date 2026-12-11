@@ -1052,6 +1052,95 @@ function agentConnections(panel: HTMLElement) {
   })
 }
 
+type UpdateOffer = { version: string | null; packages: { name: string; size: number }[] }
+const updatePreference = 'agentdock-check-for-updates'
+const updateNotice = byId('update-notice')
+let lastUpdate: UpdateOffer | undefined
+let updateRequest: Promise<UpdateOffer> | undefined
+
+function checkUpdates(): Promise<UpdateOffer> {
+  updateRequest ??= request<UpdateOffer>('updates').then(offer => {
+    lastUpdate = offer
+    updateNotice.hidden = !offer.version
+    return offer
+  }).finally(() => { updateRequest = undefined })
+  return updateRequest
+}
+
+async function downloadUpdate(version: string, name: string) {
+  const response = await fetch('/api/download-update', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version, name }),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    throw new Error(body.error ?? 'Could not download the verified installer.')
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = makeElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+function showUpdateSettings(panel: HTMLElement) {
+  const automatic = makeElement('input')
+  automatic.type = 'checkbox'
+  automatic.checked = localStorage.getItem(updatePreference) === 'on'
+  const label = makeElement('label')
+  label.append(automatic, ' Automatically check for updates')
+  const feedback = makeElement('p')
+  feedback.className = 'settings-message'
+  feedback.role = 'status'
+  const downloads = makeElement('div')
+  downloads.className = 'settings-actions'
+  downloads.style.flexWrap = 'wrap'
+  const check = action('Check for updates', () => void runCheck())
+
+  function show(offer: UpdateOffer) {
+    feedback.textContent = offer.version ? `AgentDock ${offer.version} is available.` : 'No newer verified update is available.'
+    downloads.replaceChildren()
+    if (!offer.version) return
+    const version = offer.version
+    for (const { name } of offer.packages) {
+      const format = name.split('.').at(-1)
+      const button = action('Download .' + format, async () => {
+        button.disabled = true
+        feedback.dataset.error = 'false'
+        feedback.textContent = 'Downloading and verifying the installer…'
+        try {
+          await downloadUpdate(version, name)
+          feedback.textContent = 'Signature verified. Open the download to install the update.'
+        } catch (error) {
+          feedback.textContent = errorText(error)
+          feedback.dataset.error = 'true'
+        } finally { button.disabled = false }
+      })
+      downloads.append(button)
+    }
+  }
+
+  async function runCheck() {
+    check.disabled = true
+    downloads.replaceChildren()
+    feedback.dataset.error = 'false'
+    feedback.textContent = 'Checking signed releases on GitHub…'
+    try { show(await checkUpdates()) }
+    catch (error) {
+      feedback.textContent = errorText(error)
+      feedback.dataset.error = 'true'
+    } finally { check.disabled = false }
+  }
+
+  automatic.onchange = () => {
+    localStorage.setItem(updatePreference, automatic.checked ? 'on' : 'off')
+    if (automatic.checked) void runCheck()
+  }
+  panel.append(label, check, feedback, downloads)
+  if (lastUpdate) show(lastUpdate)
+}
+
 function openSettings(start = 'Agents & Keys') {
   const container = makeElement('div')
   const tabs = makeElement('nav')
@@ -1122,6 +1211,7 @@ function openSettings(start = 'Agents & Keys') {
         const repo = makeElement('a', 'GitHub repository and releases')
         repo.href = 'https://github.com/meradarius299/AgentDock-IDE'
         content.append(makeElement('h3', 'AgentDock IDE ' + appVersion), makeElement('p', 'MIT License'), repo)
+        showUpdateSettings(content)
       }
     }
   }
@@ -1433,3 +1523,9 @@ try {
 } catch (error) {
   message(active, errorText(error), true)
 }
+updateNotice.onclick = () => openSettings('About')
+function checkUpdatesInBackground() {
+  if (localStorage.getItem(updatePreference) === 'on') void checkUpdates().catch(() => {})
+}
+checkUpdatesInBackground()
+window.setInterval(checkUpdatesInBackground, 12 * 60 * 60 * 1000)

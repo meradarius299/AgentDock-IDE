@@ -1,5 +1,6 @@
 mod project;
 mod providers;
+mod updates;
 mod verification;
 
 use axum::{
@@ -34,6 +35,7 @@ struct App {
     keys: Arc<Mutex<HashMap<providers::Provider, String>>>,
     client: reqwest::Client,
     runs: Arc<Mutex<HashMap<String, Option<oneshot::Sender<()>>>>>,
+    updater: updates::Updater,
 }
 
 #[derive(Clone)]
@@ -109,6 +111,17 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         println!("AgentDock IDE {VERSION}");
         return Ok(());
     }
+    if project
+        .as_deref()
+        .is_some_and(|arg| arg == "--verify-update-asset")
+    {
+        let path = args
+            .next()
+            .ok_or("Pass the asset path. Its .sig file must be next to it.")?;
+        updates::verify_file(PathBuf::from(path).as_path()).map_err(std::io::Error::other)?;
+        println!("Verified AgentDock release signature.");
+        return Ok(());
+    }
     let workspace = match project {
         Some(path) => Some(Workspace::open(PathBuf::from(path)).await?),
         None => None,
@@ -129,6 +142,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         workspace: Arc::new(RwLock::new(workspace)),
         keys: Arc::new(Mutex::new(HashMap::new())),
         runs: Arc::new(Mutex::new(HashMap::new())),
+        updater: updates::Updater::new()?,
         client: reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -150,6 +164,8 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/api/project", get(info))
         .route("/api/open-project", post(open_project))
         .route("/api/provider-keys", get(key_status).post(set_key))
+        .route("/api/updates", get(updates::check))
+        .route("/api/download-update", post(updates::download))
         .route("/api/verify-proposal", post(verify_proposal))
         .route("/api/source", get(source))
         .route("/api/git-status", get(git_status))
