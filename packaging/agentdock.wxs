@@ -10,28 +10,22 @@
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="AgentDock IDE">
           <Component Id="AppFiles" Guid="1424CD35-3109-43AB-96A7-204D39C41743" Win64="yes">
-            <File Id="AgentDockExecutable" Source="$(var.SourceRoot)\backend\target\release\agentdock.exe" KeyPath="yes"/>
+            <File Id="AgentDockExecutable" Source="$(var.SourceRoot)\backend\target\release\agentdock.exe" KeyPath="yes">
+              <Shortcut Id="RunAgentDock" Directory="ProgramMenuFolder" Name="AgentDock IDE"
+                        Description="Open the local workspace" Advertise="yes" Arguments="--open"
+                        WorkingDirectory="INSTALLFOLDER" Icon="AgentDockIcon"/>
+            </File>
             <File Id="LicenseFile" Source="$(var.SourceRoot)\LICENSE"/>
           </Component>
         </Directory>
       </Directory>
-      <Directory Id="ProgramMenuFolder">
-        <Directory Id="AgentDockMenu" Name="AgentDock IDE">
-          <Component Id="StartMenuShortcut" Guid="649C120C-6FE6-4EF9-98CE-2BDE0430CA95" Win64="yes">
-            <Shortcut Id="RunAgentDock" Name="AgentDock IDE" Description="Open the local workspace"
-                      Target="[#AgentDockExecutable]" Arguments="--open" WorkingDirectory="INSTALLFOLDER" Icon="AgentDockIcon"/>
-            <RemoveFolder Id="RemoveAgentDockMenu" On="uninstall"/>
-            <RegistryValue Root="HKLM" Key="Software\AgentDock IDE" Name="MsiShortcut" Type="integer" Value="1" KeyPath="yes"/>
-          </Component>
-        </Directory>
-      </Directory>
+      <Directory Id="ProgramMenuFolder"/>
     </Directory>
 
     <Icon Id="AgentDockIcon" SourceFile="$(var.SourceRoot)\packaging\agentdock.ico"/>
     <Property Id="ARPPRODUCTICON" Value="AgentDockIcon"/>
     <Feature Id="Application" Title="AgentDock IDE" Level="1">
       <ComponentRef Id="AppFiles"/>
-      <ComponentRef Id="StartMenuShortcut"/>
     </Feature>
   </Product>
 </Wix>
