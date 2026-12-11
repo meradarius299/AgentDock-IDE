@@ -2,6 +2,17 @@
 
 AgentDock is a local coding workspace for reviewing edits from Ollama and LM Studio. Open a Git repository, select a tracked file, describe a change, and review the diff before applying it.
 
+## Watch a local edit
+
+![AgentDock demo: open a tracked file, load an Ollama model, submit a task, inspect the diff, and apply the change](docs/demo.gif)
+
+The recording uses the AgentDock interface and a simulated Ollama response so the demo is repeatable.
+
+1. Open a tracked file from the **Files** panel.
+2. Select **Ollama**, click **Load**, and choose a model.
+3. Enter a task and click **Propose changes**.
+4. Review the diff under **Changes**, then click **Apply changes** to write the edit to your working tree.
+
 ## Run locally
 
 Requirements are Git and Node.js 22 or later. For model-assisted edits, start Ollama on port 11434 or LM Studio's local server on port 1234.
