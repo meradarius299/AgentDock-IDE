@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,38 +9,108 @@
 </head>
 <body>
   <header class="top">
-    <strong><span class="mark" aria-hidden="true">▰</span> AgentDock <span class="muted">IDE</span></strong>
-    <span id="project" class="project"></span>
-    <span id="version" class="muted"></span>
+    <strong class="brand"><span class="brand-mark" aria-hidden="true">⌁</span> AgentDock <span class="brand-ide">IDE</span></strong>
+    <div class="top-project">
+      <span class="icon icon-folder" aria-hidden="true"></span>
+      <span id="project">Opening project…</span>
+    </div>
+    <div class="top-actions">
+      <span id="version"></span>
+      <button id="theme" class="button theme-button" type="button">
+        <span class="theme-glyph" aria-hidden="true">☾</span><span id="theme-label">Dark mode</span>
+      </button>
+    </div>
   </header>
-  <main>
-    <aside class="files">
-      <h2>Files</h2>
-      <input id="filter" type="search" aria-label="Filter tracked files" placeholder="Filter tracked files">
+
+  <main class="layout">
+    <aside class="pane project-pane" aria-labelledby="project-title">
+      <div class="pane-heading"><h2 id="project-title">Project</h2><span class="icon icon-folder" aria-hidden="true"></span></div>
+      <div class="project-summary">
+        <span id="project-initial" class="project-mark" aria-hidden="true">AD</span>
+        <div class="stack"><strong id="project-name">Opening project…</strong><small id="project-path"></small></div>
+      </div>
+      <div class="search">
+        <span class="icon icon-search" aria-hidden="true"></span>
+        <input id="filter" type="search" aria-label="Filter tracked files" placeholder="Find a file">
+      </div>
       <nav id="files" aria-label="Tracked files"></nav>
+      <footer class="pane-foot"><span>Tracked files</span><strong id="file-count"></strong></footer>
     </aside>
-    <section class="work" aria-label="Editor and review">
-      <div class="bar"><h1 id="file-name">Choose a file</h1><button id="review-edit" disabled>Review edit</button></div>
-      <textarea id="editor" spellcheck="false" aria-label="Source editor" disabled></textarea>
-      <section class="review">
-        <div class="bar"><h2>Changes <span id="diff-stats" class="muted"></span></h2><button id="apply" class="primary" disabled>Apply changes</button></div>
-        <pre id="diff" aria-label="Proposed diff" tabindex="0">Generate a proposal or review an edit to see the diff.</pre>
+
+    <section class="pane workspace" aria-label="Editor and review">
+      <div class="tabs" aria-label="Workspace views">
+        <button id="show-editor" class="tab" type="button" aria-pressed="true" aria-controls="editor-view"><span class="icon icon-file" aria-hidden="true"></span>Editor</button>
+        <button id="show-review" class="tab" type="button" aria-pressed="false" aria-controls="review-view"><span aria-hidden="true">±</span>Changes <span id="review-count" class="count" hidden>1</span></button>
+      </div>
+      <header class="workspace-heading">
+        <span class="icon icon-file" aria-hidden="true"></span>
+        <h1 id="file-name">Choose a file</h1>
+        <span id="edit-state" class="muted" hidden>Unsaved edit</span>
+      </header>
+
+      <section id="editor-view" class="editor-view" aria-label="Editor">
+        <div id="editor-empty" class="empty">
+          <span class="empty-icon" aria-hidden="true">⌘</span>
+          <strong>Open a tracked file</strong>
+          <p>Pick a file from the project to edit it or ask the assistant for a change.</p>
+        </div>
+        <textarea id="editor" spellcheck="false" aria-label="Source editor" disabled hidden></textarea>
       </section>
+
+      <section id="review-view" class="review-view" aria-label="Changes" hidden>
+        <div class="review-heading"><h2>Proposed changes</h2><span id="diff-stats" class="stats"></span></div>
+        <div class="diff-card">
+          <div class="diff-heading"><span class="icon icon-file" aria-hidden="true"></span><strong id="diff-file">No file selected</strong></div>
+          <pre id="diff" aria-label="Proposed diff" tabindex="0">Generate a proposal or review an edit to see the diff.</pre>
+        </div>
+      </section>
+
+      <div class="workspace-bottom">
+        <div class="review-actions">
+          <button id="review-edit" class="button" type="button" disabled>Review edit</button>
+          <div class="review-actions-end">
+            <button id="discard" class="button quiet" type="button" disabled>Discard proposal</button>
+            <button id="apply" class="button accept" type="button" disabled>Apply changes</button>
+          </div>
+        </div>
+        <form id="task-form" class="composer">
+          <label class="sr-only" for="task">Task</label>
+          <textarea id="task" rows="2" placeholder="Message the local assistant about this file…" required></textarea>
+          <div class="composer-controls">
+            <span class="shortcut"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+            <button id="propose" class="button primary" type="submit" disabled>Propose changes <span aria-hidden="true">↑</span></button>
+          </div>
+        </form>
+        <div id="status" class="workspace-status" role="status" aria-live="polite"></div>
+      </div>
     </section>
-    <aside class="agent">
-      <h2>Local assistant</h2>
-      <form id="task-form">
-        <label for="provider">Provider</label>
-        <select id="provider"><option value="ollama">Ollama</option><option value="lmstudio">LM Studio</option></select>
-        <label for="model">Model</label>
-        <div class="model-row"><input id="model" list="models" placeholder="Model name" required><button id="refresh" type="button">Load</button></div>
-        <datalist id="models"></datalist>
-        <label for="task">Task</label>
-        <textarea id="task" rows="6" placeholder="Describe the change for the open file" required></textarea>
-        <button id="propose" class="primary" disabled>Propose changes</button>
-      </form>
-      <p id="status" role="status" aria-live="polite"></p>
+
+    <aside class="pane agent" aria-labelledby="agents-title">
+      <div class="pane-heading"><h2 id="agents-title">Agents</h2><span class="local-label"><span></span>Local</span></div>
+      <div class="agent-content">
+        <div class="agent-card">
+          <span class="agent-avatar" aria-hidden="true">⌁</span>
+          <div class="stack"><strong>Local assistant</strong><small id="agent-model">Ollama</small></div>
+          <span id="agent-state" class="agent-state">Ready</span>
+        </div>
+        <section class="agent-section" aria-labelledby="scope-title">
+          <h3 id="scope-title">Working on</h3>
+          <div class="scope"><span class="icon icon-file" aria-hidden="true"></span><span id="scope-file">No file selected</span></div>
+        </section>
+        <section class="agent-section model-settings" aria-labelledby="connection-title">
+          <h3 id="connection-title">Model connection</h3>
+          <label for="provider">Provider</label>
+          <select id="provider" form="task-form"><option value="ollama">Ollama</option><option value="lmstudio">LM Studio</option></select>
+          <label for="model">Model</label>
+          <input id="model" form="task-form" list="models" placeholder="Model name" required>
+          <datalist id="models"></datalist>
+          <button id="refresh" class="button quiet load-models" type="button"><span aria-hidden="true">↻</span> Load models</button>
+        </section>
+      </div>
+      <footer class="pane-foot"><span>Changes to review</span><strong id="pending-count">0</strong></footer>
     </aside>
   </main>
+
+  <footer class="status-bar"><span><span class="status-dot"></span> Local workspace</span><span id="status-file">No file selected</span></footer>
 </body>
 </html>

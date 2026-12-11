@@ -4,14 +4,16 @@ AgentDock is a local coding workspace for reviewing edits from Ollama and LM Stu
 
 ## Watch a local edit
 
-![AgentDock demo: open a tracked file, load an Ollama model, submit a task, inspect the diff, and apply the change](docs/demo.gif)
+![AgentDock demo: open a tracked file, load an Ollama model, submit a task, inspect the diff, apply the change, and switch themes](docs/demo.gif)
 
 The recording uses the AgentDock interface and a simulated Ollama response so the demo is repeatable.
 
-1. Open a tracked file from the **Files** panel.
-2. Select **Ollama**, click **Load**, and choose a model.
+1. Open a tracked file from the **Project** panel.
+2. Select **Ollama**, click **Load models**, and choose a model.
 3. Enter a task and click **Propose changes**.
 4. Review the diff under **Changes**, then click **Apply changes** to write the edit to your working tree.
+
+Use the theme button in the top bar to switch between light and dark.
 
 ## Run locally
 
@@ -22,7 +24,7 @@ npm ci
 npm start -- /path/to/your/git-repository
 ```
 
-Open [AgentDock](http://127.0.0.1:4173). For Ollama, download a coding model first, for example `ollama pull qwen2.5-coder:7b`. Select **Ollama**, click **Load**, and choose the model. For LM Studio, start its OpenAI-compatible local server and load a model before connecting.
+Open [AgentDock](http://127.0.0.1:4173). For Ollama, download a coding model first, for example `ollama pull qwen2.5-coder:7b`. Select **Ollama**, click **Load models**, and choose the model. For LM Studio, start its OpenAI-compatible local server and load a model before connecting.
 
 The server binds to loopback. Set `AGENTDOCK_PORT` to change the interface port. Use **Review edit** to preview a manual edit without a model server.
 
