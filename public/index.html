@@ -46,7 +46,11 @@
     </nav>
     <aside id="project-pane" class="pane project-pane" aria-labelledby="project-title">
       <div class="pane-heading"><h2 id="project-title">Project</h2><span class="project-file-count"><strong id="file-count"></strong> files</span></div>
-      <div class="project-summary">
+      <div class="project-actions">
+        <button id="open-project" class="button primary" type="button">+ Add project</button>
+        <button id="change-project" class="button" type="button">Change</button>
+      </div>
+      <div class="project-summary" hidden>
         <span id="project-initial" class="project-mark" aria-hidden="true">AD</span>
         <div class="stack"><strong id="project-name">Opening project…</strong><small id="project-path"></small></div>
       </div>
@@ -62,6 +66,20 @@
     </aside>
 
     <section class="pane workspace" aria-label="Editor and review">
+      <section id="welcome" class="welcome">
+        <h1>Welcome to AgentDock.</h1>
+        <p>Open a Git project to edit files, run agents, and review their proposals.</p>
+        <div class="welcome-columns">
+          <div class="welcome-actions">
+            <h2>Start</h2>
+            <button id="welcome-open" class="button primary" type="button">Open project</button>
+            <button id="welcome-models" class="button" type="button">Connect agents</button>
+            <button id="welcome-tools" class="button" type="button">Toolchain and languages</button>
+          </div>
+          <div><h2>Recent projects</h2><div id="recent-projects"></div></div>
+        </div>
+      </section>
+      <nav id="agent-tabs" class="agent-tabs" aria-label="Open agent conversations" hidden></nav>
       <div class="tabs" aria-label="Workspace views">
         <button id="show-editor" class="tab" type="button" aria-pressed="true" aria-controls="editor-view"><span class="icon icon-file" aria-hidden="true"></span>Editor</button>
         <button id="show-review" class="tab" type="button" aria-pressed="false" aria-controls="review-view"><span aria-hidden="true">±</span>Changes <span id="review-count" class="count" hidden>1</span></button>
@@ -83,12 +101,21 @@
 
       <section id="review-view" class="review-view" aria-label="Changes" hidden>
         <div class="review-heading"><h2>Proposed changes</h2><span id="diff-stats" class="stats"></span></div>
+        <div id="agent-history" class="agent-history" hidden></div>
         <div id="diffs" class="diffs"></div>
+        <section id="verification" class="verification" aria-label="Verification" hidden>
+          <div class="review-heading"><h3>Verification</h3><button id="run-checks" class="button" type="button">Run checks</button></div>
+          <p id="verification-message" class="muted"></p><div id="verification-results" class="verification-results"></div>
+        </section>
       </section>
 
       <div class="workspace-bottom">
         <div class="review-actions">
-          <button id="review-edit" class="button" type="button" disabled>Review edit</button>
+          <div class="review-actions-end">
+            <button id="review-edit" class="button" type="button" disabled>Review edit</button>
+            <button id="new-chat" class="button quiet" type="button">New chat</button>
+            <button id="remove-agent" class="button quiet" type="button">Remove agent</button>
+          </div>
           <div class="review-actions-end">
             <button id="discard" class="button quiet" type="button" disabled>Discard proposal</button>
             <button id="apply" class="button accept" type="button" disabled>Accept diff</button>
@@ -107,7 +134,7 @@
     </section>
 
     <aside id="agents-pane" class="pane agent" aria-labelledby="agents-title">
-      <div class="pane-heading"><h2 id="agents-title">Agents</h2><span class="local-label"><span></span>Local</span></div>
+      <div class="pane-heading"><h2 id="agents-title">Agents</h2><span class="local-label"><span></span><b id="provider-mode">Local</b></span></div>
       <div class="agent-content">
         <div class="agent-list-heading">
           <button id="show-add-agent" class="button primary" type="button" aria-expanded="false" aria-controls="add-agent-form">+ Add agent</button>
@@ -127,10 +154,13 @@
             <button id="assign-file" class="button" type="button">Assign</button>
           </div>
         </section>
+        <section id="agent-skills-section" class="agent-section" aria-labelledby="agent-skills-title">
+          <h3 id="agent-skills-title">Agent skills</h3><div id="agent-skills" class="agent-skills"></div>
+        </section>
         <section class="agent-section model-settings" aria-labelledby="connection-title">
           <h3 id="connection-title">Model connection</h3>
           <label for="provider">Provider</label>
-          <select id="provider" form="task-form"><option value="ollama">Ollama</option><option value="lmstudio">LM Studio</option></select>
+          <select id="provider" form="task-form"><option value="ollama">Ollama</option><option value="lmstudio">LM Studio</option><option value="openrouter">OpenRouter</option><option value="deepseek">DeepSeek</option><option value="gemini">Gemini</option><option value="mistral">Mistral</option></select>
           <label for="model">Model</label>
           <input id="model" form="task-form" list="models" placeholder="Model name" required>
           <datalist id="models"></datalist>

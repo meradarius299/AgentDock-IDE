@@ -210,6 +210,32 @@ impl Changes {
         self.queue.retain(|(candidate, _)| *candidate != id);
     }
 
+    pub async fn verification_edits(&self, project: &Project, id: Uuid) -> Result<Vec<FileEdit>> {
+        let (_, changes) = self
+            .queue
+            .iter()
+            .find(|(candidate, _)| *candidate == id)
+            .ok_or_else(|| Problem::missing("Generate a new proposal."))?;
+        let paths: Vec<_> = changes.iter().map(|change| change.file.as_str()).collect();
+        let sources = project.sources(&paths).await?;
+        changes
+            .iter()
+            .zip(sources)
+            .map(|(change, source)| {
+                if source.content != change.before {
+                    return Err(Problem(
+                        StatusCode::CONFLICT,
+                        "A file changed. Generate a new proposal.",
+                    ));
+                }
+                Ok(FileEdit {
+                    file: change.file.clone(),
+                    content: change.next.clone(),
+                })
+            })
+            .collect()
+    }
+
     pub async fn apply(
         &mut self,
         project: &Project,

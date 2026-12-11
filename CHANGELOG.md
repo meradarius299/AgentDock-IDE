@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Open and switch local Git projects from a welcome screen with recent projects.
+- Organize Settings into seven tabs and connect OpenRouter, DeepSeek, Gemini, and Mistral with session API keys.
+- Set agent skills and instructions, switch conversations, and open each file's diff on its own.
+- Run configured build, test, and sanitizer commands before accepting a proposal.
+
 ## 0.2.0
 
 - Show session and daily API cost and reported token counts.

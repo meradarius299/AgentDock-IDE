@@ -1,5 +1,6 @@
 mod project;
 mod providers;
+mod verification;
 
 use axum::{
     body::Body,
@@ -8,7 +9,7 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use project::{Change, Changes, FileEdit, Project};
 use serde::Deserialize;
@@ -19,7 +20,7 @@ use std::{
     path::PathBuf,
     sync::Arc,
 };
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, RwLock};
 use uuid::Uuid;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -28,10 +29,44 @@ const REQUEST_LIMIT: usize = 1_000_000;
 #[derive(Clone)]
 struct App {
     origin: String,
-    project: Arc<Project>,
-    changes: Arc<Mutex<Changes>>,
+    workspace: Arc<RwLock<Option<Workspace>>>,
+    keys: Arc<Mutex<HashMap<providers::Provider, String>>>,
     client: reqwest::Client,
     runs: Arc<Mutex<HashMap<String, Option<oneshot::Sender<()>>>>>,
+}
+
+#[derive(Clone)]
+struct Workspace {
+    id: Uuid,
+    project: Arc<Project>,
+    changes: Arc<Mutex<Changes>>,
+}
+
+impl Workspace {
+    async fn open(path: PathBuf) -> std::io::Result<Self> {
+        Ok(Self {
+            id: Uuid::new_v4(),
+            project: Arc::new(Project::open(path).await?),
+            changes: Arc::new(Mutex::new(Changes::default())),
+        })
+    }
+
+    async fn info(&self) -> Result<Value> {
+        Ok(json!({
+            "id": self.id.to_string(),
+            "root": self.project.root,
+            "version": VERSION,
+            "files": self.project.tracked().await?,
+            "branch": self.project.branch().await?,
+        }))
+    }
+}
+
+impl App {
+    async fn connection(&self, provider: providers::Provider) -> Result<providers::Connection> {
+        let key = self.keys.lock().await.get(&provider).cloned();
+        providers::Connection::new(provider, key)
+    }
 }
 
 #[derive(Debug)]
@@ -65,21 +100,21 @@ impl IntoResponse for Problem {
 
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let path = env::args_os()
-        .nth(1)
-        .map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let project = Project::open(path).await?;
+    let workspace = match env::args_os().nth(1) {
+        Some(path) => Some(Workspace::open(PathBuf::from(path)).await?),
+        None => None,
+    };
     let port = env::var("AGENTDOCK_PORT")
         .unwrap_or_else(|_| "4173".into())
         .parse::<u16>()?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let origin = format!("http://{}", listener.local_addr()?);
-    println!("AgentDock IDE · {origin}\n{}", project.root.display());
+    println!("AgentDock IDE · {origin}");
 
     let state = App {
         origin,
-        project: Arc::new(project),
-        changes: Arc::new(Mutex::new(Changes::default())),
+        workspace: Arc::new(RwLock::new(workspace)),
+        keys: Arc::new(Mutex::new(HashMap::new())),
         runs: Arc::new(Mutex::new(HashMap::new())),
         client: reqwest::Client::builder()
             .no_proxy()
@@ -100,6 +135,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             get(|| async { asset("text/css", include_str!("../../public/style.css")) }),
         )
         .route("/api/project", get(info))
+        .route("/api/open-project", post(open_project))
+        .route("/api/provider-keys", get(key_status).post(set_key))
+        .route("/api/verify-proposal", post(verify_proposal))
         .route("/api/source", get(source))
         .route("/api/git-status", get(git_status))
         .route("/api/models", get(models))
@@ -128,7 +166,7 @@ fn header_text<'a>(headers: &'a HeaderMap, name: header::HeaderName) -> Option<&
     headers.get(name)?.to_str().ok()
 }
 
-async fn local_only(State(app): State<App>, request: Request<Body>, next: Next) -> Response {
+async fn local_only(State(app): State<App>, mut request: Request<Body>, next: Next) -> Response {
     let headers = request.headers();
     let origin = header_text(headers, header::ORIGIN);
     if header_text(headers, header::HOST) != app.origin.strip_prefix("http://")
@@ -136,6 +174,32 @@ async fn local_only(State(app): State<App>, request: Request<Body>, next: Next) 
         || (request.method() == Method::POST && origin != Some(app.origin.as_str()))
     {
         return Problem(StatusCode::FORBIDDEN, "Use the local AgentDock address.").into_response();
+    }
+    if matches!(
+        request.uri().path(),
+        "/api/source"
+            | "/api/git-status"
+            | "/api/propose"
+            | "/api/agent-proposal"
+            | "/api/apply"
+            | "/api/apply-agent"
+            | "/api/discard-proposal"
+            | "/api/verify-proposal"
+    ) {
+        let Some(workspace) = app.workspace.read().await.clone() else {
+            return Problem::bad("Open a Git project first.").into_response();
+        };
+        let project_header = header::HeaderName::from_static("x-agentdock-project");
+        if header_text(request.headers(), project_header)
+            .is_some_and(|id| Uuid::parse_str(id).ok() != Some(workspace.id))
+        {
+            return Problem(
+                StatusCode::CONFLICT,
+                "The active project changed. Reload this tab.",
+            )
+            .into_response();
+        }
+        request.extensions_mut().insert(workspace);
     }
     let mut response = next.run(request).await;
     for (name, value) in [
@@ -154,16 +218,108 @@ async fn local_only(State(app): State<App>, request: Request<Body>, next: Next) 
 }
 
 async fn info(State(app): State<App>) -> Result<Json<Value>> {
-    Ok(Json(json!({
-        "root": app.project.root,
-        "version": VERSION,
-        "files": app.project.tracked().await?,
-        "branch": app.project.branch().await?,
-    })))
+    let workspace = app.workspace.read().await.clone();
+    match workspace {
+        Some(workspace) => Ok(Json(workspace.info().await?)),
+        None => Ok(Json(
+            json!({ "root": null, "version": VERSION, "files": [], "branch": null }),
+        )),
+    }
 }
 
-async fn git_status(State(app): State<App>) -> Result<Json<Value>> {
-    Ok(Json(json!({ "output": app.project.git_status().await? })))
+#[derive(Deserialize)]
+struct OpenProject {
+    path: String,
+}
+
+async fn open_project(
+    State(app): State<App>,
+    Json(input): Json<OpenProject>,
+) -> Result<Json<Value>> {
+    if input.path.trim().is_empty() {
+        return Err(Problem::bad(
+            "Enter a folder inside a local Git repository.",
+        ));
+    }
+    let workspace = Workspace::open(PathBuf::from(input.path.trim()))
+        .await
+        .map_err(|_| {
+            Problem::bad("That folder is unavailable or is not inside a Git repository.")
+        })?;
+    let info = workspace.info().await?;
+    let mut current = app.workspace.write().await;
+    if let Some(old) = current
+        .as_ref()
+        .filter(|old| old.project.root == workspace.project.root)
+    {
+        let mut info = info;
+        info["id"] = json!(old.id.to_string());
+        return Ok(Json(info));
+    }
+    *current = Some(workspace);
+    Ok(Json(info))
+}
+
+async fn git_status(Extension(workspace): Extension<Workspace>) -> Result<Json<Value>> {
+    Ok(Json(
+        json!({ "output": workspace.project.git_status().await? }),
+    ))
+}
+
+async fn key_status(State(app): State<App>) -> Json<Value> {
+    let keys: Vec<_> = app.keys.lock().await.keys().copied().collect();
+    Json(json!({ "configured": keys }))
+}
+
+#[derive(Deserialize)]
+struct KeyInput {
+    provider: providers::Provider,
+    key: Option<String>,
+}
+
+async fn set_key(State(app): State<App>, Json(input): Json<KeyInput>) -> Result<Json<Value>> {
+    if !input.provider.cloud() {
+        return Err(Problem::bad("That provider does not use a cloud API key."));
+    }
+    let key = input.key.as_deref().map(str::trim);
+    if key.is_some_and(|key| {
+        key.is_empty()
+            || key.len() > 4096
+            || key.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    }) {
+        return Err(Problem::bad("Enter a valid API key."));
+    }
+    let mut keys = app.keys.lock().await;
+    if let Some(key) = key {
+        keys.insert(input.provider, key.to_owned());
+    } else {
+        keys.remove(&input.provider);
+    }
+    Ok(Json(
+        json!({ "configured": keys.keys().copied().collect::<Vec<_>>() }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct VerifyInput {
+    id: String,
+    checks: Vec<verification::Check>,
+}
+
+async fn verify_proposal(
+    Extension(workspace): Extension<Workspace>,
+    Json(input): Json<VerifyInput>,
+) -> Result<Json<Value>> {
+    let id =
+        Uuid::parse_str(&input.id).map_err(|_| Problem::missing("Generate a proposal first."))?;
+    let snapshot = {
+        let changes = workspace.changes.lock().await;
+        let edits = changes.verification_edits(&workspace.project, id).await?;
+        verification::snapshot(&workspace.project, &edits).await?
+    };
+    Ok(Json(
+        json!({ "checks": verification::run(snapshot, input.checks).await? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -171,8 +327,11 @@ struct FileQuery {
     file: String,
 }
 
-async fn source(State(app): State<App>, Query(query): Query<FileQuery>) -> Result<Json<Value>> {
-    let current = app.project.source(&query.file).await?;
+async fn source(
+    Extension(workspace): Extension<Workspace>,
+    Query(query): Query<FileQuery>,
+) -> Result<Json<Value>> {
+    let current = workspace.project.source(&query.file).await?;
     Ok(Json(json!({ "content": current.content })))
 }
 
@@ -182,7 +341,11 @@ struct ModelQuery {
 }
 
 async fn models(State(app): State<App>, Query(query): Query<ModelQuery>) -> Result<Json<Value>> {
-    let models = query.provider.models(&app.client).await?;
+    let models = app
+        .connection(query.provider)
+        .await?
+        .models(&app.client)
+        .await?;
     Ok(Json(json!({ "models": models })))
 }
 
@@ -195,8 +358,12 @@ struct ProposalInput {
     task: Option<String>,
 }
 
-async fn propose(State(app): State<App>, Json(input): Json<ProposalInput>) -> Result<Json<Value>> {
-    let current = app.project.source(&input.file).await?;
+async fn propose(
+    State(app): State<App>,
+    Extension(workspace): Extension<Workspace>,
+    Json(input): Json<ProposalInput>,
+) -> Result<Json<Value>> {
+    let current = workspace.project.source(&input.file).await?;
     let (next, usage) = match input.replacement {
         Some(replacement) => (replacement, None),
         None => {
@@ -213,7 +380,9 @@ async fn propose(State(app): State<App>, Json(input): Json<ProposalInput>) -> Re
                 .as_deref()
                 .filter(|task| !task.trim().is_empty() && task.len() <= 12_000)
                 .ok_or_else(|| Problem::bad("Enter a task under 12 KB."))?;
-            let (content, usage) = provider
+            let (content, usage) = app
+                .connection(provider)
+                .await?
                 .revise(&app.client, model, task, &input.file, &current.content)
                 .await?;
             (content, Some(usage))
@@ -225,9 +394,9 @@ async fn propose(State(app): State<App>, Json(input): Json<ProposalInput>) -> Re
             json!({ "id": null, "diff": "", "added": 0, "removed": 0, "usage": usage }),
         ));
     }
-    let diff = app.project.diff(&current.content, &next).await?;
+    let diff = workspace.project.diff(&current.content, &next).await?;
     let (added, removed) = project::count_changes(&diff);
-    let id = app.changes.lock().await.insert(vec![Change {
+    let id = workspace.changes.lock().await.insert(vec![Change {
         file: input.file,
         before: current.content,
         next,
@@ -244,14 +413,17 @@ struct AgentInput {
     provider: providers::Provider,
     model: String,
     task: String,
+    #[serde(default)]
+    instructions: String,
 }
 
 async fn agent_proposal(
     State(app): State<App>,
+    Extension(workspace): Extension<Workspace>,
     Json(input): Json<AgentInput>,
 ) -> Result<Json<Value>> {
     let Some(run) = input.run.clone() else {
-        return build_agent_proposal(&app, input).await;
+        return build_agent_proposal(&app, workspace, input).await;
     };
     if run.is_empty() || run.len() > 80 {
         return Err(Problem::bad("Invalid agent run."));
@@ -271,7 +443,7 @@ async fn agent_proposal(
         let result = tokio::select! {
             biased;
             _ = receiver => Ok(Json(json!({ "id": null, "files": [], "cancelled": true }))),
-            result = build_agent_proposal(&app, input) => result,
+            result = build_agent_proposal(&app, workspace, input) => result,
         };
         app.runs.lock().await.remove(&run);
         result
@@ -295,7 +467,11 @@ async fn cancel_run(State(app): State<App>, Json(input): Json<CancelInput>) -> R
     Ok(Json(json!({ "stopped": stopped })))
 }
 
-async fn build_agent_proposal(app: &App, input: AgentInput) -> Result<Json<Value>> {
+async fn build_agent_proposal(
+    app: &App,
+    workspace: Workspace,
+    input: AgentInput,
+) -> Result<Json<Value>> {
     if input.files.is_empty()
         || input.files.len() > 12
         || input.files.iter().collect::<HashSet<_>>().len() != input.files.len()
@@ -307,9 +483,9 @@ async fn build_agent_proposal(app: &App, input: AgentInput) -> Result<Json<Value
     }
 
     let current = {
-        let _changes = app.changes.lock().await;
+        let _changes = workspace.changes.lock().await;
         let paths: Vec<_> = input.files.iter().map(String::as_str).collect();
-        app.project.sources(&paths).await?
+        workspace.project.sources(&paths).await?
     };
     if current
         .iter()
@@ -328,9 +504,21 @@ async fn build_agent_proposal(app: &App, input: AgentInput) -> Result<Json<Value
             content: source.content,
         })
         .collect();
-    let (edits, usage) = input
-        .provider
-        .revise_files(&app.client, &input.model, &input.task, &snapshots)
+    if input.instructions.len() > 8_000 {
+        return Err(Problem::bad("Keep agent instructions under 8 KB."));
+    }
+    let task = if input.instructions.trim().is_empty() {
+        input.task
+    } else {
+        format!(
+            "Task instructions:\n{}\n\nTask:\n{}",
+            input.instructions, input.task
+        )
+    };
+    let (edits, usage) = app
+        .connection(input.provider)
+        .await?
+        .revise_files(&app.client, &input.model, &task, &snapshots)
         .await?;
     if edits.iter().map(|edit| edit.content.len()).sum::<usize>() > 160_000 {
         return Err(Problem(
@@ -368,7 +556,7 @@ async fn build_agent_proposal(app: &App, input: AgentInput) -> Result<Json<Value
         if next == before {
             continue;
         }
-        let diff = app.project.diff(&before, &next).await?;
+        let diff = workspace.project.diff(&before, &next).await?;
         let (added, removed) = project::count_changes(&diff);
         diffs.push(json!({ "file": file, "diff": diff, "added": added, "removed": removed }));
         changes.push(Change { file, before, next });
@@ -376,7 +564,7 @@ async fn build_agent_proposal(app: &App, input: AgentInput) -> Result<Json<Value
     let id = if changes.is_empty() {
         None
     } else {
-        Some(app.changes.lock().await.insert(changes)?.to_string())
+        Some(workspace.changes.lock().await.insert(changes)?.to_string())
     };
     Ok(Json(json!({ "id": id, "files": diffs, "usage": usage })))
 }
@@ -392,30 +580,36 @@ impl ApplyInput {
     }
 }
 
-async fn apply(State(app): State<App>, Json(input): Json<ApplyInput>) -> Result<Json<Value>> {
-    let files = app
+async fn apply(
+    Extension(workspace): Extension<Workspace>,
+    Json(input): Json<ApplyInput>,
+) -> Result<Json<Value>> {
+    let files = workspace
         .changes
         .lock()
         .await
-        .apply(&app.project, input.proposal_id()?, true)
+        .apply(&workspace.project, input.proposal_id()?, true)
         .await?;
     Ok(Json(json!({ "content": files[0].content })))
 }
 
-async fn apply_agent(State(app): State<App>, Json(input): Json<ApplyInput>) -> Result<Json<Value>> {
-    let files = app
+async fn apply_agent(
+    Extension(workspace): Extension<Workspace>,
+    Json(input): Json<ApplyInput>,
+) -> Result<Json<Value>> {
+    let files = workspace
         .changes
         .lock()
         .await
-        .apply(&app.project, input.proposal_id()?, false)
+        .apply(&workspace.project, input.proposal_id()?, false)
         .await?;
     Ok(Json(json!({ "files": files })))
 }
 
 async fn discard_proposal(
-    State(app): State<App>,
+    Extension(workspace): Extension<Workspace>,
     Json(input): Json<ApplyInput>,
 ) -> Result<Json<Value>> {
-    app.changes.lock().await.discard(input.proposal_id()?);
+    workspace.changes.lock().await.discard(input.proposal_id()?);
     Ok(Json(json!({})))
 }

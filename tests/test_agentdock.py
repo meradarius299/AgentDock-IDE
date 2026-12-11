@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -120,12 +121,14 @@ class AgentDockTests(unittest.TestCase):
         app.wait(timeout=5)
 
     @classmethod
-    def request(cls, path, body=None, expected=200, caller=None):
+    def request(cls, path, body=None, expected=200, caller=None, project=None):
         data = None if body is None else json.dumps(body).encode()
         headers = {} if body is None else {
             "Content-Type": "application/json",
             "Origin": caller or cls.origin,
         }
+        if project is not None:
+            headers["X-AgentDock-Project"] = project
         try:
             response = urlopen(Request(cls.origin + path, data=data, headers=headers), timeout=5)
         except HTTPError as error:
@@ -212,6 +215,51 @@ class AgentDockTests(unittest.TestCase):
         discarded = self.agent_proposal("Next")
         self.request("/api/discard-proposal", {"id": discarded["id"]})
         self.request("/api/apply-agent", {"id": discarded["id"]}, expected=404)
+
+
+    def test_project_switch_keeps_proposals_and_requests_in_their_workspace(self):
+        original = self.request("/api/project")
+        candidate = self.request("/api/propose", {"file": "sample.txt", "replacement": "old workspace\n"})
+        with tempfile.TemporaryDirectory() as name:
+            other = Path(name)
+            other_file = other / "sample.txt"
+            other_file.write_text("second workspace\n")
+            subprocess.run(["git", "init", "-q", name], check=True)
+            subprocess.run(["git", "-C", name, "add", "."], check=True)
+            try:
+                opened = self.request("/api/open-project", {"path": name})
+                self.assertNotEqual(opened["id"], original["id"])
+                self.request("/api/source?file=sample.txt", project=original["id"], expected=409)
+                self.assertEqual(self.request("/api/source?file=sample.txt", project=opened["id"])["content"], "second workspace\n")
+                self.request("/api/apply-agent", {"id": candidate["id"]}, project=opened["id"], expected=404)
+                self.assertEqual(other_file.read_text(), "second workspace\n")
+            finally:
+                self.request("/api/open-project", {"path": str(self.repo)})
+
+    def test_checks_run_with_proposed_edits_in_a_separate_copy(self):
+        proposal = self.request("/api/propose", {"file": "sample.txt", "replacement": "candidate\n"})
+        result = self.request("/api/verify-proposal", {"id": proposal["id"], "checks": [
+            {"name": "Build", "command": [sys.executable, "-c",
+             "from pathlib import Path; assert Path('sample.txt').read_text().strip() == 'candidate'; print('Verified proposal')"]},
+            {"name": "Tests", "command": [sys.executable, "-c", "raise SystemExit(4)"]},
+        ]})
+        self.assertEqual([check["passed"] for check in result["checks"]], [True, False])
+        self.assertIn("Verified proposal", result["checks"][0]["output"])
+        self.assertEqual(self.file.read_bytes(), b"before\n")
+        self.file.write_bytes(b"changed\n")
+        self.request("/api/verify-proposal", {"id": proposal["id"], "checks": [
+            {"name": "Build", "command": [sys.executable, "-V"]},
+        ]}, expected=409)
+
+    def test_provider_keys_are_reported_by_name_only(self):
+        self.request("/api/models?provider=openrouter", expected=400)
+        key = "test-key-not-a-credential"
+        try:
+            self.assertEqual(self.request("/api/provider-keys", {"provider": "openrouter", "key": key}), {"configured": ["openrouter"]})
+            self.assertEqual(self.request("/api/provider-keys"), {"configured": ["openrouter"]})
+        finally:
+            self.request("/api/provider-keys", {"provider": "openrouter", "key": None})
+        self.assertEqual(self.request("/api/provider-keys"), {"configured": []})
 
 
 if __name__ == "__main__":

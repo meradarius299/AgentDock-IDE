@@ -1,10 +1,12 @@
 export {}
 
 type FileDiff = { file: string; diff: string; added: number; removed: number }
-type Proposal = { id: string; files: FileDiff[]; manualText?: string }
-type Usage = { input_tokens: number | null; output_tokens: number | null; api_cost_cents: number }
+type Check = { name: string; command: string[] }
+type CheckResult = { name: string; passed: boolean; output: string }
+type Proposal = { id: string; files: FileDiff[]; manualText?: string; checks?: CheckResult[]; verifying?: boolean; verificationError?: string }
+type Usage = { input_tokens: number | null; output_tokens: number | null; api_cost_cents: number | null }
 type ThemePreference = 'light' | 'dark' | 'system'
-type UsageTotals = { requests: number; reported: number; tokens: number; cents: number }
+type UsageTotals = { requests: number; reported: number; tokens: number; cents: number; unpriced: number }
 type ProposalResult = { id: string | null; files: FileDiff[]; cancelled?: boolean; usage?: Usage }
 type ManualResult = Omit<FileDiff, 'file'> & { id: string | null }
 type Agent = {
@@ -20,10 +22,14 @@ type Agent = {
   run?: string
   stopping?: boolean
   modelRequest: number
+  skills: Set<string>
+  instructions: string
+  history: { task: string; outcome: string }[]
   proposal?: Proposal
 }
 type Source = { content: string }
-type Project = { root: string; version: string; files: string[]; branch: string }
+type Project = { id: string; root: string; version: string; files: string[]; branch: string }
+type ProjectReply = Project | { root: null; version: string; files: []; branch: null }
 type FileTree = { folders: Map<string, FileTree>; files: string[] }
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -71,6 +77,21 @@ const assignFile = byId<HTMLButtonElement>('assign-file')
 const addAgent = byId<HTMLButtonElement>('show-add-agent')
 const addAgentForm = byId<HTMLFormElement>('add-agent-form')
 const agentName = byId<HTMLInputElement>('agent-name')
+const providerNames: Record<string, string> = {
+  ollama: 'Ollama', lmstudio: 'LM Studio', openrouter: 'OpenRouter',
+  deepseek: 'DeepSeek', gemini: 'Gemini', mistral: 'Mistral',
+}
+const skills = [
+  { id: 'style', name: 'Project style', instruction: 'Match existing formatting, naming, and conventions.' },
+  { id: 'cpp', name: 'C++ optimization', instruction: 'Preserve correctness and focus on measurable hot paths and allocation overhead.' },
+  { id: 'checks', name: 'Strict checks', instruction: 'Consider bounds, lifetimes, and undefined behavior. Add regression tests if their files are assigned.' },
+  { id: 'small', name: 'Small diffs', instruction: 'Keep changes narrowly scoped to the task. Avoid unrelated refactors.' },
+]
+let checks: Check[] = []
+let verifyAutomatically = false
+let configuredKeys: string[] = []
+let openingProject = false
+let appVersion = ''
 let tracked: string[] = []
 let selected: string | undefined
 let original: string | undefined
@@ -87,12 +108,12 @@ const numbers = new Intl.NumberFormat()
 let sessionUsage = readUsage(sessionStorage, sessionUsageKey)
 
 function readUsage(storage: Storage, key: string, day?: string): UsageTotals {
-  const empty = { requests: 0, reported: 0, tokens: 0, cents: 0 }
+  const empty = { requests: 0, reported: 0, tokens: 0, cents: 0, unpriced: 0 }
   try {
     const saved = JSON.parse(storage.getItem(key) ?? 'null')
     if (!saved || saved.day !== day) return empty
-    const totals = saved.totals
-    if (Object.keys(empty).every(field => Number.isSafeInteger(totals?.[field]) && totals[field] >= 0)) {
+    const totals = { ...empty, ...saved.totals }
+    if (Object.keys(empty).every(field => Number.isFinite(totals[field]) && totals[field] >= 0)) {
       return totals
     }
   } catch {
@@ -123,8 +144,10 @@ function showUsageTotals() {
     observedDay = day
     todayUsage = readUsage(localStorage, todayUsageKey, day)
   }
-  byId('session-cost').textContent = dollars.format(sessionUsage.cents / 100)
-  byId('today-cost').textContent = dollars.format(todayUsage.cents / 100)
+  for (const [id, totals] of [['session-cost', sessionUsage], ['today-cost', todayUsage]] as const) {
+    byId(id).textContent = totals.unpriced && totals.unpriced === totals.requests
+      ? '—' : dollars.format(totals.cents / 100) + (totals.unpriced ? '*' : '')
+  }
 }
 
 async function recordUsage(usage: Usage) {
@@ -132,7 +155,8 @@ async function recordUsage(usage: Usage) {
     requests: totals.requests + 1,
     reported: totals.reported + Number(usage.input_tokens !== null || usage.output_tokens !== null),
     tokens: totals.tokens + (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0),
-    cents: totals.cents + usage.api_cost_cents,
+    cents: totals.cents + (usage.api_cost_cents ?? 0),
+    unpriced: totals.unpriced + Number(usage.api_cost_cents === null),
   })
   sessionUsage = add(sessionUsage)
   saveUsage(sessionStorage, sessionUsageKey, sessionUsage)
@@ -160,7 +184,8 @@ function showUsageDialog() {
     heading.textContent = label
     const details = document.createElement('dl')
     for (const [label, value] of [
-      ['API cost', dollars.format(totals.cents / 100)],
+      ['Reported API cost', dollars.format(totals.cents / 100)],
+      ['Responses without reported cost', numbers.format(totals.unpriced)],
       ['Model responses', numbers.format(totals.requests)],
       ['Reported tokens', totals.reported ? numbers.format(totals.tokens) : '—'],
     ]) {
@@ -174,7 +199,7 @@ function showUsageDialog() {
     panel.append(section)
   }
   const note = document.createElement('p')
-  note.textContent = 'Ollama and LM Studio run locally. Token totals include the counts reported by the model server.'
+  note.textContent = 'Local models have no API charge. Cloud totals include charges reported by the provider.'
   panel.append(note)
   openDialog('Model usage', panel)
 }
@@ -229,6 +254,7 @@ function createAgent(name: string): Agent {
   return {
     name, provider: 'ollama', model: '', models: [], task: '',
     message: '', error: false, running: false, modelRequest: 0,
+    skills: new Set(), instructions: '', history: [],
   }
 }
 
@@ -254,12 +280,12 @@ function showAgents() {
     const name = document.createElement('strong')
     name.textContent = agent.name
     const modelName = document.createElement('small')
-    modelName.textContent = agent.model.trim() || (agent.provider === 'ollama' ? 'Ollama' : 'LM Studio')
+    modelName.textContent = agent.model.trim() || providerNames[agent.provider]
     label.append(name, modelName)
     const state = document.createElement('span')
     state.className = 'agent-state'
     const count = agent.proposal?.files.length
-    state.textContent = agent.stopping ? 'Stopping' : agent.running ? 'Working' : count ? count + ' to review' : agent.error ? 'Error' : 'Ready'
+    state.textContent = agent.stopping ? 'Stopping' : agent.running ? 'Working' : agent.proposal?.verifying ? 'Checking' : count ? count + ' to review' : agent.error ? 'Error' : 'Ready'
     row.append(avatar, label, state)
     row.onclick = () => selectAgent(agent)
     return row
@@ -267,6 +293,17 @@ function showAgents() {
   const focusIndex = [...list.children].indexOf(document.activeElement as Element)
   list.replaceChildren(...rows)
   rows[focusIndex]?.focus()
+  const tabList = byId('agent-tabs')
+  tabList.hidden = !workspaceInfo
+  tabList.replaceChildren(...agents.map(agent => {
+    const tab = document.createElement('button')
+    tab.type = 'button'
+    tab.className = 'button quiet'
+    tab.setAttribute('aria-pressed', String(agent === active))
+    tab.textContent = agent.name
+    tab.onclick = () => selectAgent(agent)
+    return tab
+  }))
   const pending = agents.filter(agent => agent.proposal).length
   const working = agents.filter(agent => agent.running).length
   byId('pending-count').textContent = String(pending)
@@ -320,6 +357,10 @@ function showScope() {
   if (assignable.includes(previous)) filePicker.value = previous
 }
 
+function showProviderMode() {
+  byId('provider-mode').textContent = ['ollama', 'lmstudio'].includes(active.provider) ? 'Local' : 'Cloud'
+}
+
 function showModelOptions(agent: Agent) {
   models.replaceChildren(...agent.models.map(value => new Option(value, value)))
 }
@@ -327,11 +368,13 @@ function showModelOptions(agent: Agent) {
 function selectAgent(agent: Agent) {
   active = agent
   provider.value = agent.provider
+  showProviderMode()
   model.value = agent.model
   task.value = agent.task
   task.placeholder = 'Message ' + agent.name + '…'
   showModelOptions(agent)
   showScope()
+  showSkills()
   showAgents()
   showPatch()
   selectView(Boolean(agent.proposal))
@@ -339,10 +382,11 @@ function selectAgent(agent: Agent) {
 }
 
 async function request<T>(path: string, data?: object): Promise<T> {
-  const options = data === undefined ? {} : {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data)
+  const headers = new Headers()
+  if (workspaceInfo) headers.set('X-AgentDock-Project', workspaceInfo.id)
+  if (data !== undefined) headers.set('Content-Type', 'application/json')
+  const options = data === undefined ? { headers } : {
+    method: 'POST', headers, body: JSON.stringify(data),
   }
   const response = await fetch('/api/' + path, options)
   if (!response.ok) {
@@ -371,8 +415,12 @@ function controls() {
   editor.disabled = editorBusy || !selected
   task.disabled = active.running
   propose.disabled = editorBusy || active.running || !!active.proposal || !scopeOf(active).length
-  apply.disabled = editorBusy || !active.proposal || active.running
-  discard.disabled = editorBusy || !active.proposal || active.running
+  apply.disabled = editorBusy || !active.proposal || active.running || !!active.proposal.verifying
+  discard.disabled = editorBusy || !active.proposal || active.running || !!active.proposal.verifying
+  addAgent.disabled = !workspaceInfo || openingProject
+  byId<HTMLButtonElement>('top-add-agent').disabled = addAgent.disabled
+  byId<HTMLButtonElement>('new-chat').disabled = active.running || !!active.proposal || !active.history.length
+  byId<HTMLButtonElement>('remove-agent').disabled = editorBusy || active.running || !!active.proposal
   topRun.disabled = propose.disabled || !active.model.trim() || !active.task.trim()
   topStop.disabled = !active.run || !!active.stopping
   provider.disabled = active.running
@@ -431,9 +479,14 @@ function showPatch() {
       row.textContent = line + '\n'
       diff.append(row)
     }
+    const open = action('Open diff', () => openDialog(file.file, diff.cloneNode(true) as HTMLElement))
+    open.classList.add('quiet', 'diff-open')
+    heading.append(makeElement('span', '+' + file.added + ' / −' + file.removed), open)
     card.append(heading, diff)
     diffs.append(card)
   }
+  showVerification()
+  showHistory()
   controls()
 }
 
@@ -588,6 +641,7 @@ model.oninput = () => {
 }
 provider.onchange = () => {
   active.provider = provider.value
+  showProviderMode()
   active.modelRequest += 1
   active.model = ''
   active.models = []
@@ -633,6 +687,11 @@ taskForm.onsubmit = async event => {
   agent.model = model.value
   agent.task = task.value
   agent.files = [...scope]
+  const instructions = [
+    ...skills.filter(skill => agent.skills.has(skill.id)).map(skill => skill.instruction),
+    agent.instructions,
+    ...agent.history.slice(-4).map(entry => ('Earlier task: ' + entry.task + '\nOutcome: ' + entry.outcome).slice(0, 900)),
+  ].filter(Boolean).join('\n')
   agent.running = true
   const run = crypto.randomUUID()
   agent.run = run
@@ -643,13 +702,18 @@ taskForm.onsubmit = async event => {
   controls()
   try {
     const result = await request<ProposalResult>('agent-proposal', {
-      run, files: scope, provider: agent.provider, model: agent.model, task: agent.task,
+      run, files: scope, provider: agent.provider, model: agent.model, task: agent.task, instructions,
     })
     if (result.usage) await recordUsage(result.usage)
     if (result.id) agent.proposal = { id: result.id, files: result.files }
+    if (!result.cancelled) agent.history.push({
+      task: agent.task, outcome: result.files.length ? result.files.length + ' files proposed.' : 'No changes proposed.',
+    })
+    if (agent.history.length > 50) agent.history.shift()
     message(agent, result.cancelled ? 'Agent run stopped.' :
       agent.proposal ? 'Review the diff before accepting.' : 'The model returned no changes.')
     if (agent === active && agent.proposal) selectView(true)
+    if (verifyAutomatically && agent.proposal && checks.length) void verifyAgent(agent)
   } catch (error) {
     message(agent, errorText(error), true)
   } finally {
@@ -716,6 +780,9 @@ apply.onclick = () => {
       showPatch()
       selectView(false)
     }
+    if (!proposal.manualText && agent.history.length) {
+      agent.history[agent.history.length - 1].outcome = 'Changes accepted.'
+    }
     message(agent, 'Changes applied to the working tree.')
   })
 }
@@ -748,28 +815,281 @@ function openPendingReview() {
 }
 
 function openDialog(title: string, content: string | HTMLElement) {
+  workbenchDialog.classList.toggle('settings-dialog', title === 'Settings')
   byId('dialog-title').textContent = title
   dialogContent.replaceChildren(content)
   if (!workbenchDialog.open) workbenchDialog.showModal()
 }
 
-function openSettings() {
-  const panel = byId<HTMLTemplateElement>('settings-template').content.firstElementChild!.cloneNode(true) as HTMLElement
-  openDialog('Settings', panel)
-  const themeChoice = byId<HTMLSelectElement>('settings-theme')
-  const projectChoice = byId<HTMLInputElement>('settings-project')
-  const agentsChoice = byId<HTMLInputElement>('settings-agents')
-  themeChoice.value = themePreference
-  projectChoice.checked = layout.dataset.project !== 'closed'
-  agentsChoice.checked = layout.dataset.agents !== 'closed'
-  themeChoice.onchange = () => chooseTheme(themeChoice.value as ThemePreference)
-  projectChoice.onchange = () => togglePanel('project', projectChoice.checked)
-  agentsChoice.onchange = () => togglePanel('agents', agentsChoice.checked)
-  byId('settings-models').onclick = () => {
-    workbenchDialog.close()
-    focusAgentControl(provider)
+function makeElement<K extends keyof HTMLElementTagNameMap>(tag: K, text = ''): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag)
+  element.textContent = text
+  return element
+}
+
+function action(text: string, handler: () => void): HTMLButtonElement {
+  const button = makeElement('button', text)
+  button.className = 'button'
+  button.type = 'button'
+  button.onclick = handler
+  return button
+}
+
+function showSkills() {
+  const panel = byId('agent-skills')
+  panel.replaceChildren(...skills.map(skill => {
+    const button = action(skill.name, () => {
+      if (active.skills.has(skill.id)) active.skills.delete(skill.id)
+      else active.skills.add(skill.id)
+      showSkills()
+    })
+    button.classList.add('skill-toggle')
+    button.setAttribute('aria-pressed', String(active.skills.has(skill.id)))
+    button.title = skill.instruction
+    return button
+  }))
+}
+
+function showHistory() {
+  const panel = byId('agent-history')
+  panel.hidden = !active.history.length
+  panel.replaceChildren(...active.history.map(entry => {
+    const row = makeElement('p')
+    row.append(makeElement('strong', entry.task), ' · ' + entry.outcome)
+    return row
+  }))
+}
+
+function showVerification() {
+  const proposal = active.proposal
+  byId('verification').hidden = !proposal
+  const run = byId<HTMLButtonElement>('run-checks')
+  run.disabled = !proposal || !!proposal.verifying
+  run.textContent = proposal?.verifying ? 'Running…' : proposal?.checks ? 'Run again' : 'Run checks'
+  byId('verification-message').textContent = proposal?.verificationError ??
+    (checks.length ? '' : 'Configure build, test, or sanitizer commands in Settings → Toolchain.')
+  byId('verification-results').replaceChildren(...(proposal?.checks ?? []).map(check => {
+    const detail = makeElement('details')
+    detail.dataset.passed = String(check.passed)
+    detail.append(makeElement('summary', check.name + (check.passed ? ' · Passed' : ' · Failed')),
+      makeElement('pre', check.output))
+    return detail
+  }))
+}
+
+async function verifyAgent(agent: Agent) {
+  const proposal = agent.proposal
+  if (!proposal || proposal.verifying || !checks.length) return
+  proposal.verifying = true
+  proposal.verificationError = undefined
+  if (agent === active) { showVerification(); controls() }
+  showAgents()
+  try {
+    const result = await request<{ checks: CheckResult[] }>('verify-proposal', { id: proposal.id, checks })
+    proposal.checks = result.checks
+  } catch (error) {
+    proposal.verificationError = errorText(error)
+  } finally {
+    proposal.verifying = false
+    if (agent === active) { showVerification(); controls() }
+    showAgents()
   }
-  byId('settings-usage').onclick = showUsageDialog
+}
+
+function workspaceSettingsKey(): string {
+  return 'agentdock-checks:' + (workspaceInfo?.root ?? '')
+}
+
+function commandSettings(panel: HTMLElement) {
+  panel.append(makeElement('h3', 'Verification commands'),
+    makeElement('p', 'Checks run against a temporary copy of tracked files with the agent’s edits. Enter each command as a JSON array of arguments.'))
+  const fields = ['Build', 'Tests', 'Sanitizers'].map(name => {
+    const input = makeElement('input')
+    input.setAttribute('aria-label', name + ' command')
+    input.placeholder = name === 'Build' ? '["npm","run","build"]' : name === 'Tests' ? '["npm","test"]' : '["ctest","--preset","asan"]'
+    const saved = checks.find(check => check.name === name)
+    input.value = saved ? JSON.stringify(saved.command) : ''
+    panel.append(makeElement('span', name), input)
+    return { name, input }
+  })
+  const auto = makeElement('input')
+  auto.type = 'checkbox'
+  auto.checked = verifyAutomatically
+  const label = makeElement('label')
+  label.append(auto, ' Verify when proposals finish')
+  const feedback = makeElement('p')
+  feedback.className = 'settings-message'
+  const save = action('Save verification', () => {
+    try {
+      const proposed = fields.filter(({ input }) => input.value.trim()).map(({ name, input }) => {
+        const command: unknown = JSON.parse(input.value)
+        if (!Array.isArray(command) || !command.length || command.length > 32 ||
+            !command.every(arg => typeof arg === 'string' && arg.length <= 1024) || !command[0].trim()) {
+          throw new Error(name + ' must be a JSON array with a program and optional arguments.')
+        }
+        return { name, command: command as string[] }
+      })
+      checks = proposed
+      verifyAutomatically = auto.checked
+      localStorage.setItem(workspaceSettingsKey(), JSON.stringify({ checks, automatic: verifyAutomatically }))
+      showVerification()
+      feedback.textContent = 'Verification settings saved.'
+      feedback.dataset.error = 'false'
+    } catch (error) {
+      feedback.textContent = errorText(error)
+      feedback.dataset.error = 'true'
+    }
+  })
+  save.disabled = !workspaceInfo
+  panel.append(label, save, feedback)
+}
+
+function agentConnections(panel: HTMLElement) {
+  panel.append(makeElement('h3', 'Local models'))
+  const local = makeElement('select')
+  local.setAttribute('aria-label', 'Local server')
+  local.append(new Option('Ollama · 127.0.0.1:11434', 'ollama'), new Option('LM Studio · 127.0.0.1:1234', 'lmstudio'))
+  const localModels = makeElement('p')
+  localModels.className = 'settings-message'
+  const load = action('Refresh models', async () => {
+    const server = local.value
+    load.disabled = true
+    localModels.dataset.error = 'false'
+    try {
+      const result = await request<{ models: string[] }>('models?provider=' + server)
+      localModels.textContent = result.models.join(' · ') || 'No models found on this server.'
+    } catch (error) {
+      localModels.textContent = errorText(error)
+      localModels.dataset.error = 'true'
+    } finally { load.disabled = false }
+  })
+  panel.append(local, load, localModels, makeElement('h3', 'Cloud API keys'),
+    makeElement('p', 'Keys stay in the local server session. A cloud agent sends its assigned files to the provider you select.'))
+  const feedback = makeElement('p')
+  feedback.className = 'settings-message'
+  const entries = Object.entries(providerNames).slice(2).map(([id, name]) => {
+    const row = makeElement('div')
+    row.className = 'provider-entry'
+    const label = makeElement('label', name)
+    const input = makeElement('input')
+    input.type = 'password'
+    input.id = 'key-' + id
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    label.htmlFor = input.id
+    const update = () => {
+      const configured = configuredKeys.includes(id)
+      input.placeholder = configured ? 'Key configured for this session' : name + ' API key'
+      remove.disabled = !configured
+    }
+    const change = async (value: string | null) => {
+      save.disabled = true
+      remove.disabled = true
+      try {
+        const result = await request<{ configured: string[] }>('provider-keys', { provider: id, key: value })
+        configuredKeys = result.configured
+        input.value = ''
+        feedback.textContent = name + (value ? ' key saved for this session.' : ' key removed.')
+        feedback.dataset.error = 'false'
+      } catch (error) {
+        feedback.textContent = errorText(error)
+        feedback.dataset.error = 'true'
+      } finally {
+        save.disabled = false
+        update()
+      }
+    }
+    const save = action('Save', () => { if (input.value.trim()) void change(input.value) })
+    const remove = action('Remove', () => void change(null))
+    update()
+    row.append(label, input, save, remove)
+    panel.append(row)
+    return update
+  })
+  panel.append(feedback)
+  void request<{ configured: string[] }>('provider-keys').then(result => {
+    configuredKeys = result.configured
+    entries.forEach(update => update())
+  }).catch(error => {
+    feedback.textContent = errorText(error)
+    feedback.dataset.error = 'true'
+  })
+}
+
+function openSettings(start = 'Agents & Keys') {
+  const container = makeElement('div')
+  const tabs = makeElement('nav')
+  tabs.className = 'settings-tabs'
+  tabs.setAttribute('aria-label', 'Settings sections')
+  const content = makeElement('div')
+  content.className = 'settings-content'
+  const sections = ['Agents & Keys', 'Skills', 'Appearance', 'Shortcuts', 'Toolchain', 'Languages', 'About']
+  const buttons = sections.map(section => action(section, () => render(section)))
+  tabs.append(...buttons)
+  container.append(tabs, content)
+  openDialog('Settings', container)
+
+  function render(section: string) {
+    buttons.forEach(button => button.setAttribute('aria-pressed', String(button.textContent === section)))
+    content.replaceChildren()
+    switch (section) {
+      case 'Agents & Keys':
+        agentConnections(content)
+        break
+      case 'Skills': {
+        content.append(makeElement('h3', active.name + '’s instructions'))
+        const instructions = makeElement('textarea')
+        instructions.setAttribute('aria-label', 'Custom agent instructions')
+        instructions.maxLength = 4000
+        instructions.rows = 4
+        instructions.value = active.instructions
+        instructions.oninput = () => { active.instructions = instructions.value }
+        content.append(instructions, makeElement('p', 'Toggle built-in skills in the Agents panel. Enabled skills are sent with the next task.'))
+        break
+      }
+      case 'Appearance': {
+        const panel = byId<HTMLTemplateElement>('settings-template').content.firstElementChild!.cloneNode(true) as HTMLElement
+        content.append(panel)
+        const themeChoice = byId<HTMLSelectElement>('settings-theme')
+        const projectChoice = byId<HTMLInputElement>('settings-project')
+        const agentsChoice = byId<HTMLInputElement>('settings-agents')
+        themeChoice.value = themePreference
+        projectChoice.checked = layout.dataset.project !== 'closed'
+        agentsChoice.checked = layout.dataset.agents !== 'closed'
+        themeChoice.onchange = () => chooseTheme(themeChoice.value as ThemePreference)
+        projectChoice.onchange = () => togglePanel('project', projectChoice.checked)
+        agentsChoice.onchange = () => togglePanel('agents', agentsChoice.checked)
+        byId('settings-models').onclick = () => render('Agents & Keys')
+        byId('settings-usage').onclick = showUsageDialog
+        break
+      }
+      case 'Shortcuts':
+        content.append(makeElement('p', 'Ctrl/⌘ + O · Open a Git project'),
+          makeElement('p', 'Ctrl/⌘ + P · Find a file'), makeElement('p', 'Ctrl/⌘ + Enter · Send the current task'))
+        break
+      case 'Toolchain':
+        commandSettings(content)
+        break
+      case 'Languages': {
+        const totals = new Map<string, number>()
+        for (const file of tracked) {
+          const language = fileLanguage(file)
+          if (language !== 'Plain text') totals.set(language, (totals.get(language) ?? 0) + 1)
+        }
+        if (!totals.size) content.append(makeElement('p', 'No supported file types detected in this project.'))
+        for (const [language, count] of [...totals].sort(([a], [b]) => a.localeCompare(b))) {
+          content.append(makeElement('p', language + ' · ' + count + (count === 1 ? ' file' : ' files')))
+        }
+        break
+      }
+      case 'About': {
+        const repo = makeElement('a', 'GitHub repository and releases')
+        repo.href = 'https://github.com/meradarius299/AgentDock-IDE'
+        content.append(makeElement('h3', 'AgentDock IDE ' + appVersion), makeElement('p', 'MIT License'), repo)
+      }
+    }
+  }
+  render(start)
 }
 
 async function gitDialog(title: string) {
@@ -804,22 +1124,26 @@ function showCursor() {
   byId('status-position').textContent = 'Ln ' + lines.length + ', Col ' + (lines[lines.length - 1].length + 1)
 }
 
-function loadEditor(content: string) {
-  editor.value = content
-  original = editor.value
-  const endings = content.match(/\r\n|\r|\n/g) ?? []
-  const kinds = new Set(endings)
-  newline = kinds.size > 1 ? 'Mixed' : endings[0] === '\r\n' ? 'CRLF' : endings[0] === '\r' ? 'CR' : 'LF'
-  const extension = selected?.split('.').at(-1)?.toLowerCase() ?? ''
+function fileLanguage(file: string): string {
+  const extension = file.split('.').at(-1)?.toLowerCase() ?? ''
   const languageByExtension: Record<string, string> = {
     js: 'JavaScript', jsx: 'JavaScript', ts: 'TypeScript', tsx: 'TypeScript',
     rs: 'Rust', cpp: 'C++', cc: 'C++', hpp: 'C++', c: 'C', h: 'C',
     py: 'Python', html: 'HTML', css: 'CSS', json: 'JSON', md: 'Markdown',
     toml: 'TOML', yml: 'YAML', yaml: 'YAML', java: 'Java', go: 'Go',
   }
+  return languageByExtension[extension] ?? 'Plain text'
+}
+
+function loadEditor(content: string) {
+  editor.value = content
+  original = editor.value
+  const endings = content.match(/\r\n|\r|\n/g) ?? []
+  const kinds = new Set(endings)
+  newline = kinds.size > 1 ? 'Mixed' : endings[0] === '\r\n' ? 'CRLF' : endings[0] === '\r' ? 'CR' : 'LF'
   byId('status-file').textContent = selected ?? 'No file selected'
   byId('status-eol').textContent = newline
-  const language = languageByExtension[extension] ?? 'Plain text'
+  const language = fileLanguage(selected ?? '')
   byId('status-language').textContent = language
   byId('top-language').textContent = language
   byId<HTMLButtonElement>('file-details').disabled = false
@@ -844,8 +1168,28 @@ topReview.onclick = openPendingReview
 statusReview.onclick = openPendingReview
 byId('rail-activity').onclick = showActivity
 byId('rail-model').onclick = () => focusAgentControl(provider)
-byId('top-settings').onclick = openSettings
-byId('project-settings').onclick = openSettings
+byId('top-settings').onclick = () => openSettings()
+byId('project-settings').onclick = () => openSettings()
+byId('welcome-models').onclick = () => openSettings()
+byId('welcome-tools').onclick = () => openSettings('Toolchain')
+byId('run-checks').onclick = () => {
+  if (checks.length) void verifyAgent(active)
+  else openSettings('Toolchain')
+}
+byId('new-chat').onclick = () => {
+  if (active.running || active.proposal) return
+  active.history = []
+  active.task = ''
+  active.message = ''
+  active.error = false
+  selectAgent(active)
+}
+byId('remove-agent').onclick = () => {
+  if (active.running || active.proposal) return
+  agents.splice(agents.indexOf(active), 1)
+  if (!agents.length) agents.push(createAgent('Local assistant'))
+  selectAgent(agents[0])
+}
 byId('rail-scope').onclick = () => focusAgentControl(filePicker)
 byId('top-add-agent').onclick = () => {
   focusAgentControl(addAgent)
@@ -889,20 +1233,72 @@ topStop.onclick = async () => {
   }
 }
 document.addEventListener('keydown', event => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' && !workbenchDialog.open) {
+  if (!(event.ctrlKey || event.metaKey) || workbenchDialog.open) return
+  if (event.key.toLowerCase() === 'p') {
     event.preventDefault()
     focusProjectSearch()
+  } else if (event.key.toLowerCase() === 'o') {
+    event.preventDefault()
+    openProjectDialog()
   }
 })
 
-selectAgent(active)
+function recentProjects(): string[] {
+  try {
+    const items: unknown = JSON.parse(localStorage.getItem('agentdock-recent-projects') ?? '[]')
+    return Array.isArray(items) ? items.filter((item): item is string => typeof item === 'string').slice(0, 7) : []
+  } catch { return [] }
+}
 
-try {
-  const info = await request<Project>('project')
+function showRecentProjects() {
+  const list = byId('recent-projects')
+  list.replaceChildren(...recentProjects().map(path => {
+    const button = action(path.split(/[\\/]/).at(-1) || path, () => openProjectDialog(path))
+    button.append(makeElement('small', path))
+    return button
+  }))
+  if (!list.childElementCount) list.append(makeElement('small', 'Your opened projects will appear here.'))
+}
+
+function projectView(info: ProjectReply) {
+  appVersion = info.version
+  const changed = info.root !== (workspaceInfo?.root ?? null)
+  workspaceInfo = info.root === null ? undefined : info
   tracked = info.files
-  workspaceInfo = info
+  layout.dataset.loaded = String(info.root !== null)
+  if (info.root === null) {
+    project.textContent = 'Open project…'
+    showRecentProjects()
+    showAgents()
+    controls()
+    return
+  }
+  if (changed) {
+    agents.splice(0, agents.length, createAgent('Local assistant'))
+    selected = undefined
+    original = undefined
+    editor.value = ''
+    editor.hidden = true
+    editorEmpty.hidden = false
+    fileName.textContent = 'Choose a file'
+    fileName.title = ''
+    byId('status-file').textContent = 'No file selected'
+    byId('top-language').textContent = 'File'
+    byId<HTMLButtonElement>('file-details').disabled = true
+    for (const id of ['status-encoding', 'status-eol', 'status-language', 'status-position']) byId(id).hidden = true
+    filter.value = ''
+    openFolders.clear()
+    checks = []
+    verifyAutomatically = false
+    try {
+      const stored = JSON.parse(localStorage.getItem(workspaceSettingsKey()) ?? '{}')
+      checks = Array.isArray(stored.checks) ? stored.checks : []
+      verifyAutomatically = stored.automatic === true
+    } catch { /* Start with empty commands if local settings were removed. */ }
+    selectAgent(agents[0])
+  }
   byId('branch-name').textContent = info.branch
-  project.textContent = info.root.split(/[\\/]/).at(-1) ?? info.root
+  project.textContent = info.root.split(/[\\/]/).at(-1) || info.root
   project.title = info.root
   byId('project-name').textContent = project.textContent
   const path = byId('project-path')
@@ -910,10 +1306,74 @@ try {
   path.title = info.root
   byId('project-initial').textContent = project.textContent.slice(0, 2).toUpperCase()
   byId('file-count').textContent = String(tracked.length)
+  document.querySelector<HTMLElement>('.project-summary')!.hidden = false
+  localStorage.setItem('agentdock-recent-projects', JSON.stringify([info.root, ...recentProjects().filter(path => path !== info.root)].slice(0, 7)))
+  showRecentProjects()
   showFiles()
   showScope()
+  showAgents()
   controls()
-  if (!tracked.length) message(active, 'No tracked files in this repository.')
+}
+
+function openProjectDialog(initial = '') {
+  togglePanel('project', true)
+  const form = makeElement('form')
+  form.className = 'open-project-form'
+  const label = makeElement('label', 'Path to a local Git repository')
+  const input = makeElement('input')
+  input.id = 'project-folder'
+  input.required = true
+  input.value = initial
+  label.htmlFor = input.id
+  const submit = makeElement('button', 'Open project')
+  submit.className = 'button primary'
+  const feedback = makeElement('p')
+  feedback.role = 'status'
+  form.append(label, input, submit, feedback)
+  const recent = recentProjects()
+  if (recent.length) {
+    form.append(makeElement('h3', 'Recent projects'))
+    for (const path of recent) {
+      form.append(action(path.split(/[\\/]/).at(-1) || path, () => {
+        input.value = path
+        form.requestSubmit()
+      }))
+    }
+  }
+  openDialog('Open project', form)
+  input.focus()
+  form.onsubmit = async event => {
+    event.preventDefault()
+    if (openingProject) return
+    if (editorBusy || agents.some(agent => agent.running || agent.proposal?.verifying)) {
+      feedback.textContent = 'Finish or stop the running work before switching projects.'
+      return
+    }
+    if ((editor.value !== original && selected || agents.some(agent => agent.proposal)) &&
+        !confirm('Switch projects and discard unsaved edits and proposals?')) return
+    openingProject = true
+    submit.disabled = true
+    try {
+      const info = await request<ProjectReply>('open-project', { path: input.value })
+      projectView(info)
+      workbenchDialog.close()
+    } catch (error) {
+      feedback.textContent = errorText(error)
+    } finally {
+      submit.disabled = false
+      openingProject = false
+      controls()
+    }
+  }
+}
+
+byId('open-project').onclick = () => openProjectDialog()
+byId('change-project').onclick = () => openProjectDialog(workspaceInfo?.root)
+byId('welcome-open').onclick = () => openProjectDialog()
+project.onclick = () => { if (!workspaceInfo) openProjectDialog() }
+selectAgent(active)
+try {
+  projectView(await request<ProjectReply>('project'))
 } catch (error) {
   message(active, errorText(error), true)
 }

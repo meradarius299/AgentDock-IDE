@@ -10,11 +10,23 @@ AgentDock opens a Git repository as a workspace for **Ollama and LM Studio**. Gi
 
 ## Highlights
 
+### Open and switch Git projects
+
+Start AgentDock without a path to open the welcome screen. Use **Open project**, **Add project**, or **Change** to select a local Git repository. The welcome screen lists the projects you've opened recently.
+
+![AgentDock welcome screen with project and settings shortcuts](docs/screenshots/welcome.webp)
+
 ### Run models on your machine
 
 Pick **Ollama** or **LM Studio**, load the models available on your local server, and choose a model for each agent.
 
 <img src="docs/screenshots/model-settings.webp" alt="The Ollama provider and a loaded model in AgentDock" width="270">
+
+### Configure agents and keys
+
+**Settings** includes tabs for Agents & Keys, Skills, Appearance, Shortcuts, Toolchain, Languages, and About. Use **Agents & Keys** to connect local models or supply a session API key for OpenRouter, DeepSeek, Gemini, or Mistral. Use **Skills** to set instructions for the selected agent and the Agents panel to toggle built-in skills.
+
+![Settings with local model controls and cloud provider key fields](docs/screenshots/agents-keys.webp)
 
 ### Give each agent its own task and files
 
@@ -26,9 +38,15 @@ Open the agent's **Changes** tab to see the diff for each modified file. Use **A
 
 ![An agent's two-file proposal with a separate documentation agent ready for review](docs/screenshots/agent-review.webp)
 
+### Verify proposals before applying them
+
+In **Settings → Toolchain**, configure build, test, or sanitizer commands as JSON arrays of arguments. Run the checks when reviewing a proposal or enable **Verify when proposals finish**. Commands run on a temporary copy of tracked files with the proposed edits, using your local user permissions.
+
+![A proposed change with passing build and test checks](docs/screenshots/verification.webp)
+
 ### See usage for the session and day
 
-The **Session** button in the toolbar and **Today** in the project panel open the usage summary. It shows API cost, completed model responses, and the number of tokens the model server reported. Locally run models have no API charge.
+The **Session** button in the toolbar and **Today** in the project panel open the usage summary. It shows reported API costs, completed model responses, and reported tokens. Locally run models have no API charge. Cloud responses only contribute to the displayed cost when the provider supplies a price.
 
 <img src="docs/screenshots/session-usage.webp" alt="AgentDock usage summary for this session and today" width="500">
 
@@ -46,8 +64,8 @@ Download the latest source archive from [GitHub Releases](https://github.com/mer
 
 ## Quick start
 
-1. **Start a local model server.** Run Ollama or start the local server in LM Studio and load a coding model.
-2. **Open a Git project.** Start AgentDock with the path to your Git repository and open [the local workspace](http://127.0.0.1:4173).
+1. **Connect a model.** Start Ollama or LM Studio and load a coding model, or add a cloud key in **Settings → Agents & Keys**.
+2. **Open a Git project.** Start AgentDock and open [the local workspace](http://127.0.0.1:4173). Choose a project from the welcome screen or pass its path at launch.
 3. **Choose a model.** In **Agents**, select your provider, click **Load models**, and pick a model.
 4. **Assign files and send a task.** Open a tracked file or add files under **Working on**. Use **Add agent** to start a separate task while the first one runs.
 5. **Review the result.** Select an agent and open **Changes**. Read the diffs, then accept or discard the proposal.
@@ -59,7 +77,7 @@ The demo uses a simulated Ollama server to make the workflow repeatable.
 ### To use it
 
 - Git and a browser for the local workspace.
-- [Ollama](https://ollama.com/) or [LM Studio](https://lmstudio.ai/) for agent tasks.
+- [Ollama](https://ollama.com/), [LM Studio](https://lmstudio.ai/), or an API key for one of the cloud providers listed below.
 
 ### To build it
 
@@ -75,11 +93,11 @@ The demo uses a simulated Ollama server to make the workflow repeatable.
 | [Ollama](https://docs.ollama.com/) | `127.0.0.1:11434` | Download a model and keep Ollama running. |
 | [LM Studio](https://lmstudio.ai/docs/developer) | `127.0.0.1:1234` | Load a model and start the OpenAI-compatible local server. |
 
-AgentDock sends the task and the contents of the assigned files to the selected local server. Your model and provider determine how inference runs and which terms apply.
+The supported cloud providers are [OpenRouter](https://openrouter.ai/), [DeepSeek](https://api-docs.deepseek.com/), [Gemini](https://ai.google.dev/gemini-api/docs/openai), and [Mistral](https://docs.mistral.ai/). Their API terms and pricing apply when you select a cloud model.
 
 ## Privacy
 
-AgentDock serves the workspace on loopback. Model requests go to Ollama or LM Studio on loopback as well. Proposals stay in memory during the session, and accepting a proposal writes its changes to your working tree. The browser stores theme preferences and the usage totals.
+AgentDock serves the workspace on loopback. Local models receive their requests on loopback. Cloud models receive the task, assigned file contents, and agent instructions over HTTPS at the selected provider. The backend keeps API keys in memory for the server session. The browser stores theme preferences, recent project paths, verification settings, and usage totals.
 
 ## Build from source
 
@@ -87,7 +105,7 @@ AgentDock serves the workspace on loopback. Model requests go to Ollama or LM St
 git clone https://github.com/meradarius299/AgentDock-IDE.git
 cd AgentDock-IDE
 npm ci
-npm start -- /path/to/your/git-repository
+npm start
 ```
 
 Open [the workspace](http://127.0.0.1:4173) in your browser. `npm start` compiles the interface and launches the Rust backend.
@@ -104,7 +122,7 @@ npm test
 
 ## Project configuration
 
-- Pass the Git repository path after `npm start --`. The current directory is used if no path is supplied.
+- Run `npm start` for the project picker or `npm start -- /path/to/repository` to open a project directly.
 - Set `AGENTDOCK_PORT` to use a port other than `4173`.
 - Assign up to 12 tracked UTF-8 files to an agent, with a combined input limit of 160 KB.
 
