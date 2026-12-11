@@ -4,9 +4,13 @@
 
 AgentDock opens a Git repository as a workspace for **Ollama and LM Studio**. Give each agent a task and a set of files, let several agents work in parallel, and accept or discard each proposal after reviewing its diff.
 
-![Two AgentDock agents work in parallel and submit separate diffs](docs/demo.gif)
+**[Download the latest source release](https://github.com/meradarius299/AgentDock-IDE/releases/latest)** · [Walkthrough](#walkthrough) · [Quick start](#quick-start) · [Highlights](#highlights) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Languages](#languages-and-architecture)
 
-**[Download the latest source release](https://github.com/meradarius299/AgentDock-IDE/releases/latest)** · [Quick start](#quick-start) · [Highlights](#highlights) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Languages](#languages-and-architecture)
+## Walkthrough
+
+![AgentDock walkthrough from Welcome and model settings to two parallel agents, a passing build and test run, diff approval, and dark mode](docs/demo.gif)
+
+From **Welcome**, connect to Ollama and open a Git project. Set up verification in **Settings → Toolchain**, then assign the formatter and its test to one agent and the README to another. Review their diffs separately, run the checks, and apply the verified changes. The recording uses a sample repository and a simulated Ollama server.
 
 ## Highlights
 
@@ -68,9 +72,7 @@ Download the latest source archive from [GitHub Releases](https://github.com/mer
 2. **Open a Git project.** Start AgentDock and open [the local workspace](http://127.0.0.1:4173). Choose a project from the welcome screen or pass its path at launch.
 3. **Choose a model.** In **Agents**, select your provider, click **Load models**, and pick a model.
 4. **Assign files and send a task.** Open a tracked file or add files under **Working on**. Use **Add agent** to start a separate task while the first one runs.
-5. **Review the result.** Select an agent and open **Changes**. Read the diffs, then accept or discard the proposal.
-
-The demo uses a simulated Ollama server to make the workflow repeatable.
+5. **Review the result.** Select an agent and open **Changes**. Use **Open diff** to inspect a file and **Run checks** if you've configured verification. Choose **Accept diff** or **Discard proposal** for that agent.
 
 ## Requirements
 
