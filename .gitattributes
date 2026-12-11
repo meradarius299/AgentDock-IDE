@@ -1,4 +1,4 @@
-src/**/*.ts linguist-detectable=true
-backend/**/*.rs linguist-detectable=true
-core/**/*.cpp linguist-detectable=true
-tests/**/*.py linguist-detectable=true
+src/**/*.ts linguist-language=TypeScript linguist-detectable=true
+backend/**/*.rs linguist-language=Rust linguist-detectable=true
+core/**/*.cpp linguist-language=C++ linguist-detectable=true
+tests/**/*.py linguist-language=Python linguist-detectable=true
