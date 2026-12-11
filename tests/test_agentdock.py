@@ -224,7 +224,7 @@ class AgentDockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             other = Path(name)
             other_file = other / "sample.txt"
-            other_file.write_text("second workspace\n")
+            other_file.write_bytes(b"second workspace\n")
             subprocess.run(["git", "init", "-q", name], check=True)
             subprocess.run(["git", "-C", name, "add", "."], check=True)
             try:
@@ -233,7 +233,7 @@ class AgentDockTests(unittest.TestCase):
                 self.request("/api/source?file=sample.txt", project=original["id"], expected=409)
                 self.assertEqual(self.request("/api/source?file=sample.txt", project=opened["id"])["content"], "second workspace\n")
                 self.request("/api/apply-agent", {"id": candidate["id"]}, project=opened["id"], expected=404)
-                self.assertEqual(other_file.read_text(), "second workspace\n")
+                self.assertEqual(other_file.read_bytes(), b"second workspace\n")
             finally:
                 self.request("/api/open-project", {"path": str(self.repo)})
 
