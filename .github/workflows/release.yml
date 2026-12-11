@@ -2,9 +2,20 @@ name: Publish installers
 
 on:
   workflow_dispatch:
+    inputs:
+      package_target:
+        description: Source version to package
+        type: choice
+        default: current
+        options:
+          - current
+          - v0.3.1
 
 permissions:
   contents: read
+
+env:
+  PACKAGE_TARGET: ${{ inputs.package_target }}
 
 concurrency:
   group: publish-installers
@@ -29,6 +40,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.package_target == 'v0.3.1' && '0' || '1' }}
+      - name: Select v0.3.1 sources and backport launcher support
+        if: inputs.package_target == 'v0.3.1'
+        shell: bash
+        run: |
+          git restore --source=v0.3.1 --worktree -- backend core public src tests package.json package-lock.json tsconfig.json LICENSE
+          git restore --source=v0.3.2 --worktree -- backend/build.rs backend/src/main.rs tests/test_agentdock.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -38,6 +56,7 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$PACKAGE_TARGET" != current ]]; then test "v$version" = "$PACKAGE_TARGET"; fi
           echo "AGENTDOCK_VERSION=$version" >> "$GITHUB_ENV"
           rustup toolchain install stable --profile minimal
           npm ci
@@ -105,19 +124,36 @@ jobs:
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
+          if [[ "$PACKAGE_TARGET" == v0.3.1 ]]; then version=${PACKAGE_TARGET#v}; fi
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
           assets=(AgentDock-windows-x64-setup.exe AgentDock-linux-x86_64.AppImage agentdock-linux-amd64.deb)
+          notes="$RUNNER_TEMP/release-notes.md"
+          if [[ "$PACKAGE_TARGET" == v0.3.1 ]]; then
+            names=("AgentDock_${version}_x64-setup.exe" "AgentDock_${version}_amd64.AppImage" "agentdock_${version}_amd64.deb")
+            for i in "${!assets[@]}"; do mv -- "dist/${assets[$i]}" "dist/${names[$i]}"; done
+            assets=("${names[@]}")
+            gh release view "$tag" --json body --jq .body > "$notes"
+            printf '\n\n## Downloads\n\n' >> "$notes"
+          else
+            : > "$notes"
+          fi
           (
             cd dist
             sha256sum "${assets[@]}" > SHA256SUMS.txt
           )
-          cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          - **Windows x64:** run `AgentDock-windows-x64-setup.exe`, then open AgentDock IDE from Start.
-          - **Linux x64:** use `AgentDock-linux-x86_64.AppImage` or install `agentdock-linux-amd64.deb` on Debian-based systems.
-          - **Checksums:** see `SHA256SUMS.txt`.
-
-          AgentDock opens a local browser workspace. Git is required for projects, and Ollama or LM Studio must be running to use local models.
-          EOF
-          gh release create "v$version" --target "$GITHUB_SHA" --latest \
-            --title "AgentDock IDE v$version" --notes-file "$RUNNER_TEMP/release-notes.md" \
-            "${assets[@]/#/dist/}" dist/SHA256SUMS.txt
+          {
+            printf -- '- **Windows x64** · Run `%s`, then open AgentDock IDE from Start. The installer is unsigned.\n' "${assets[0]}"
+            printf -- '- **Linux x64** · Run `chmod +x %s` and then `./%s`, or install the Debian package with `sudo apt install ./%s`.\n' "${assets[1]}" "${assets[1]}" "${assets[2]}"
+            printf -- '- **Checksums** · See `SHA256SUMS.txt` under Assets.\n\n'
+            printf 'AgentDock opens its local workspace in your browser. Keep its terminal open while you work. Git is required for projects.\n'
+          } >> "$notes"
+          if [[ "$PACKAGE_TARGET" == v0.3.1 ]]; then
+            printf '\nThese installers build the v0.3.1 sources with the browser launcher and Windows compiler setup from v0.3.2.\n' >> "$notes"
+            gh release upload "$tag" "${assets[@]/#/dist/}" dist/SHA256SUMS.txt
+            gh release edit "$tag" --notes-file "$notes"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --latest \
+              --title "AgentDock IDE $tag" --notes-file "$notes" \
+              "${assets[@]/#/dist/}" dist/SHA256SUMS.txt
+          fi
