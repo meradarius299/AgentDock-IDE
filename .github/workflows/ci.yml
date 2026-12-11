@@ -8,4 +8,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal --component rustfmt
+      - run: npm ci
+      - run: npm run build:ui
       - run: npm run check
+      - run: npm test

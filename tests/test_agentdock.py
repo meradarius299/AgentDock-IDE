@@ -1,0 +1,142 @@
+"""Exercise the local server against a throwaway repo and both model protocols."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = ROOT / "backend" / "target" / "debug" / ("agentdock.exe" if os.name == "nt" else "agentdock")
+
+
+class MockModel(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def send_json(self, result, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(result).encode())
+
+    def do_GET(self):
+        if self.path == "/api/tags":
+            self.send_json({"models": [{"name": "test-coder"}]})
+        elif self.path == "/v1/models":
+            self.send_json({"data": [{"id": "test-coder"}]})
+        else:
+            self.send_json({}, 404)
+
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        task = json.loads(payload["messages"][1]["content"])
+        if payload["model"] != "test-coder" or task["file"] != "sample.txt" or task["content"] != "before\n":
+            self.send_json({}, 400)
+        elif self.path == "/api/chat":
+            self.send_json({"message": {"content": "ollama revision\n"}})
+        elif self.path == "/v1/chat/completions":
+            self.send_json({"choices": [{"message": {"content": "lmstudio revision\n"}}]})
+        else:
+            self.send_json({}, 404)
+
+
+class AgentDockTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.repo = Path(temp.name)
+        cls.file = cls.repo / "sample.txt"
+        cls.file.write_bytes(b"before\n")
+        subprocess.run(["git", "init", "-q", str(cls.repo)], check=True)
+        subprocess.run(["git", "-C", str(cls.repo), "add", "."], check=True)
+
+        for port in (11434, 1234):
+            model = ThreadingHTTPServer(("127.0.0.1", port), MockModel)
+            threading.Thread(target=model.serve_forever, daemon=True).start()
+            cls.addClassCleanup(model.server_close)
+            cls.addClassCleanup(model.shutdown)
+
+        app = subprocess.Popen(
+            [str(BINARY), str(cls.repo)], env={**os.environ, "AGENTDOCK_PORT": "0"},
+            stdout=subprocess.PIPE, text=True, encoding="utf-8"
+        )
+        cls.addClassCleanup(app.stdout.close)
+        cls.addClassCleanup(cls.stop_app, app)
+        cls.origin = app.stdout.readline().strip().split(" · ")[-1]
+        assert urlsplit(cls.origin).hostname == "127.0.0.1", cls.origin
+        for _ in range(25):
+            try:
+                cls.request("/api/project")
+                break
+            except URLError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("The AgentDock server did not become ready.")
+
+    @staticmethod
+    def stop_app(app):
+        app.terminate()
+        app.wait(timeout=5)
+
+    @classmethod
+    def request(cls, path, body=None, expected=200, caller=None):
+        data = None if body is None else json.dumps(body).encode()
+        headers = {} if body is None else {
+            "Content-Type": "application/json",
+            "Origin": caller or cls.origin,
+        }
+        try:
+            response = urlopen(Request(cls.origin + path, data=data, headers=headers), timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
+            if response.status != expected:
+                raise AssertionError((path, response.status, response.read()))
+            content = response.read()
+            return json.loads(content) if response.headers.get_content_type() == "application/json" else content
+
+    def setUp(self):
+        self.file.write_bytes(b"before\n")
+
+    def test_ui_and_both_model_protocols(self):
+        self.assertIn(b"AgentDock IDE", self.request("/"))
+        self.assertIn(b"/api/", self.request("/app.js"))
+        self.assertIn("sample.txt", self.request("/api/project")["files"])
+        self.assertEqual(self.request("/api/source?file=sample.txt")["content"], "before\n")
+        for provider in ("ollama", "lmstudio"):
+            with self.subTest(provider=provider):
+                self.file.write_bytes(b"before\n")
+                self.assertEqual(self.request("/api/models?provider=" + provider)["models"], ["test-coder"])
+                proposal = self.request("/api/propose", {
+                    "file": "sample.txt", "provider": provider, "model": "test-coder", "task": "Edit the example"
+                })
+                self.assertIn("+" + provider + " revision", proposal["diff"])
+                self.assertEqual((proposal["added"], proposal["removed"]), (1, 1))
+                self.assertEqual(self.file.read_bytes(), b"before\n")
+                self.request("/api/apply", {"id": proposal["id"]})
+                self.assertEqual(self.file.read_bytes(), (provider + " revision\n").encode())
+                self.request("/api/apply", {"id": proposal["id"]}, expected=404)
+
+    def test_manual_edit_rejects_cross_origin_and_stale_changes(self):
+        proposal = self.request("/api/propose", {"file": "sample.txt", "replacement": "manual\n"})
+        self.request("/api/apply", {"id": proposal["id"]}, expected=403, caller="http://example.test")
+        self.file.write_bytes(b"external\n")
+        self.request("/api/apply", {"id": proposal["id"]}, expected=409)
+        self.assertEqual(self.file.read_bytes(), b"external\n")
+        proposal = self.request("/api/propose", {"file": "sample.txt", "replacement": "manual\n"})
+        self.request("/api/apply", {"id": proposal["id"]})
+        self.assertEqual(self.file.read_bytes(), b"manual\n")
+        self.request("/api/source?file=untracked.txt", expected=404)
+
+
+if __name__ == "__main__":
+    unittest.main()

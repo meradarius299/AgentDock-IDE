@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Build the interface from TypeScript and run the local backend in Rust.
+- Show added and removed line counts from the C++23 diff analyzer.
+- Exercise Ollama, LM Studio, and manual edits using Python integration tests.
+
 ## 0.1.0
 
 - Browse and edit tracked text files in a local Git repository.

@@ -15,9 +15,10 @@ The recording uses the AgentDock interface and a simulated Ollama response so th
 
 ## Run locally
 
-Requirements are Git and Node.js 22 or later. For model-assisted edits, start Ollama on port 11434 or LM Studio's local server on port 1234.
+To build and run AgentDock, install Git, Node.js 22+, stable Rust with Cargo, and a C++23 compiler. For model-assisted edits, start Ollama on port 11434 or LM Studio's local server on port 1234.
 
 ```sh
+npm ci
 npm start -- /path/to/your/git-repository
 ```
 
@@ -25,11 +26,22 @@ Open [AgentDock](http://127.0.0.1:4173). For Ollama, download a coding model fir
 
 The server binds to loopback. Set `AGENTDOCK_PORT` to change the interface port. Use **Review edit** to preview a manual edit without a model server.
 
-## Version 0.1.0
+## Architecture
 
-This release supports single-file edits for tracked UTF-8 files. Proposals stay in memory until applied. AgentDock writes accepted changes to the current working tree and rejects proposals if the file changed during review. It does not create commits, run terminal commands proposed by the model, or execute the changed code.
+| Language | Role |
+| --- | --- |
+| TypeScript | File browser, editor, model controls and diff review in the local web interface |
+| Rust | Local HTTP server, Git and filesystem operations, model connectors and proposal lifecycle |
+| C++23 | Unified diff analysis and added/removed line counts, compiled into the Rust backend |
+| Python | End-to-end tests with a temporary Git repository and simulated Ollama and LM Studio servers |
 
-The version in `package.json` is used by the interface. Record releases in [CHANGELOG.md](CHANGELOG.md) and tag each release with the matching version, such as `v0.1.0`.
+AgentDock supports single-file edits for tracked UTF-8 files. Proposals stay in memory until applied. Accepted changes go to the current working tree, and stale proposals are rejected.
+
+## Development
+
+From a clean checkout, run `npm ci` and `npm run build:ui`. Then run `npm run check` for TypeScript, Rust formatting and Rust unit tests. Run `npm test` with Python 3 to build the app and exercise the local workflow.
+
+See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
 
