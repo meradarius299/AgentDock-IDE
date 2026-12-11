@@ -1,0 +1,121 @@
+name: Publish installers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-installers
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-2022
+          - platform: linux
+            os: ubuntu-22.04
+    env:
+      RUSTFLAGS: ${{ matrix.platform == 'windows' && '-C target-feature=+crt-static' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Read version and build
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "AGENTDOCK_VERSION=$version" >> "$GITHUB_ENV"
+          rustup toolchain install stable --profile minimal
+          npm ci
+          npm run build:ui
+          if [[ "$RUNNER_OS" == Linux ]]; then export CXX=g++-12; fi
+          cargo +stable build --locked --release --manifest-path backend/Cargo.toml
+      - name: Build and verify Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dist = Join-Path (Get-Location) 'dist'
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          & $compiler "/DAppVersion=$env:AGENTDOCK_VERSION" "/O$dist" 'packaging\agentdock.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = Join-Path $dist 'AgentDock-windows-x64-setup.exe'
+          $destination = Join-Path $env:RUNNER_TEMP 'AgentDock Test Install'
+          $setup = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$destination`"" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { exit $setup.ExitCode }
+          $env:AGENTDOCK_TEST_BINARY = Join-Path $destination 'agentdock.exe'
+          $version = & $env:AGENTDOCK_TEST_BINARY --version
+          if ($version -ne "AgentDock IDE $env:AGENTDOCK_VERSION") { throw "Unexpected installed version: $version" }
+          python tests/test_agentdock.py
+      - name: Build and verify Linux packages
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          tool="$RUNNER_TEMP/appimagetool.AppImage"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$tool" https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage
+          echo "46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1  $tool" | sha256sum --check
+          chmod +x "$tool"
+          bash packaging/linux.sh "$AGENTDOCK_VERSION" "$tool"
+          dpkg-deb --extract dist/agentdock-linux-amd64.deb "$RUNNER_TEMP/deb"
+          binary="$RUNNER_TEMP/deb/usr/bin/agentdock"
+          test "$("$binary" --version)" = "AgentDock IDE $AGENTDOCK_VERSION"
+          AGENTDOCK_TEST_BINARY="$binary" python3 tests/test_agentdock.py
+          test "$(dist/AgentDock-linux-x86_64.AppImage --appimage-extract-and-run --version)" = "AgentDock IDE $AGENTDOCK_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentdock-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    if: github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agentdock-*
+          path: dist
+          merge-multiple: true
+      - name: Publish installers and checksums
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          assets=(AgentDock-windows-x64-setup.exe AgentDock-linux-x86_64.AppImage agentdock-linux-amd64.deb)
+          (
+            cd dist
+            sha256sum "${assets[@]}" > SHA256SUMS.txt
+          )
+          cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          - **Windows x64:** run `AgentDock-windows-x64-setup.exe`, then open AgentDock IDE from Start.
+          - **Linux x64:** use `AgentDock-linux-x86_64.AppImage` or install `agentdock-linux-amd64.deb` on Debian-based systems.
+          - **Checksums:** see `SHA256SUMS.txt`.
+
+          AgentDock opens a local browser workspace. Git is required for projects, and Ollama or LM Studio must be running to use local models.
+          EOF
+          gh release create "v$version" --target "$GITHUB_SHA" --latest \
+            --title "AgentDock IDE v$version" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "${assets[@]/#/dist/}" dist/SHA256SUMS.txt

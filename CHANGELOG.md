@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+- Publish an installer for Windows x64 and an AppImage and Debian package for Linux x64.
+- Open the local IDE in the default browser from installed shortcuts.
+- Test packaged builds before publishing and include SHA-256 checksums in each release.
+
 ## 0.3.1
 
 - Redesign Welcome with recent-project shortcuts, model connection status, and a layout that adapts to narrow windows.

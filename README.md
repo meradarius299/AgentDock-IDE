@@ -4,7 +4,7 @@
 
 AgentDock opens a Git repository as a workspace for **Ollama and LM Studio**. Give each agent a task and a set of files, let several agents work in parallel, and accept or discard each proposal after reviewing its diff.
 
-**[Download the latest source release](https://github.com/meradarius299/AgentDock-IDE/releases/latest)** · [Walkthrough](#walkthrough) · [Quick start](#quick-start) · [Highlights](#highlights) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Languages](#languages-and-architecture)
+**[Download for Windows and Linux](#download)** · [Walkthrough](#walkthrough) · [Quick start](#quick-start) · [Highlights](#highlights) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Languages](#languages-and-architecture)
 
 ## Walkthrough
 
@@ -71,7 +71,17 @@ Browse the Git file tree, search with **Ctrl+P** or **Cmd+P**, and switch betwee
 
 ## Download
 
-Download the latest source archive from [GitHub Releases](https://github.com/meradarius299/AgentDock-IDE/releases/latest), or clone `main`. Follow [Build from source](#build-from-source) to run AgentDock.
+| System | Download | Start |
+| --- | --- | --- |
+| Windows 10 or 11 (x64) | [Windows installer (.exe)](https://github.com/meradarius299/AgentDock-IDE/releases/latest/download/AgentDock-windows-x64-setup.exe) | Run the installer and open **AgentDock IDE** from Start. |
+| Debian 12 or Ubuntu 22.04 and newer (x64) | [Debian package (.deb)](https://github.com/meradarius299/AgentDock-IDE/releases/latest/download/agentdock-linux-amd64.deb) | Run `sudo apt install ./agentdock-linux-amd64.deb`, then open AgentDock IDE from the app menu. |
+| Other recent Linux distributions (x64, glibc 2.35+) | [AppImage](https://github.com/meradarius299/AgentDock-IDE/releases/latest/download/AgentDock-linux-x86_64.AppImage) | Run `chmod +x AgentDock-linux-x86_64.AppImage` and then `./AgentDock-linux-x86_64.AppImage` from a terminal. |
+
+The packaged app starts the local server and opens AgentDock in your browser. Keep its terminal open while you work. Install Git to open repositories and start Ollama or LM Studio if you plan to use local models. The Windows installer is unsigned.
+
+If the AppImage reports a FUSE error, run `./AgentDock-linux-x86_64.AppImage --appimage-extract-and-run`.
+
+[SHA-256 checksums](https://github.com/meradarius299/AgentDock-IDE/releases/latest/download/SHA256SUMS.txt) · [All releases and source archives](https://github.com/meradarius299/AgentDock-IDE/releases)
 
 ## Quick start
 

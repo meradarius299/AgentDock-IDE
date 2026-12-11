@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AgentDock IDE
+Comment=Review coding agents' changes in a local Git workspace
+Exec=agentdock --open
+Icon=agentdock
+Terminal=true
+Categories=Development;IDE;

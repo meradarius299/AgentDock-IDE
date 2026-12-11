@@ -18,6 +18,7 @@ use std::{
     collections::{HashMap, HashSet},
     env,
     path::PathBuf,
+    process::{Command, Stdio},
     sync::Arc,
 };
 use tokio::sync::{oneshot, Mutex, RwLock};
@@ -100,7 +101,15 @@ impl IntoResponse for Problem {
 
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let workspace = match env::args_os().nth(1) {
+    let mut args = env::args_os().skip(1);
+    let first = args.next();
+    let launch = first.as_deref().is_some_and(|arg| arg == "--open");
+    let project = if launch { args.next() } else { first };
+    if project.as_deref().is_some_and(|arg| arg == "--version") {
+        println!("AgentDock IDE {VERSION}");
+        return Ok(());
+    }
+    let workspace = match project {
         Some(path) => Some(Workspace::open(PathBuf::from(path)).await?),
         None => None,
     };
@@ -110,6 +119,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let origin = format!("http://{}", listener.local_addr()?);
     println!("AgentDock IDE · {origin}");
+    if launch {
+        let url = origin.clone();
+        tokio::task::spawn_blocking(move || open_browser(&url));
+    }
 
     let state = App {
         origin,
@@ -153,6 +166,29 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .with_state(state);
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+fn open_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut browser = Command::new("rundll32.exe");
+        browser.arg("url.dll,FileProtocolHandler");
+        browser
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut command = Command::new("xdg-open");
+
+    let result = command
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if !matches!(result, Ok(status) if status.success()) {
+        eprintln!("Open {url} in your browser.");
+    }
 }
 
 fn asset(kind: &'static str, html: &'static str) -> impl IntoResponse {

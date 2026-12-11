@@ -16,7 +16,8 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "backend" / "target" / "debug" / ("agentdock.exe" if os.name == "nt" else "agentdock")
+DEFAULT_BINARY = ROOT / "backend" / "target" / "debug" / ("agentdock.exe" if os.name == "nt" else "agentdock")
+BINARY = Path(os.environ.get("AGENTDOCK_TEST_BINARY", DEFAULT_BINARY)).resolve()
 
 
 class MockModel(BaseHTTPRequestHandler):

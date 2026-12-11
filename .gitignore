@@ -2,3 +2,4 @@ node_modules/
 backend/target/
 public/app.js
 __pycache__/
+dist/
